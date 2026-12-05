@@ -19,8 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +32,8 @@ import com.krnl.launcher.ui.LauncherUiState
 import com.krnl.launcher.ui.components.KrnlChipButton
 import com.krnl.launcher.ui.components.SectionHeader
 import com.krnl.launcher.ui.components.SegmentedBar
+import com.krnl.launcher.ui.theme.KrnlText
+import com.krnl.launcher.ui.theme.KrnlType
 import com.krnl.launcher.ui.theme.LocalKrnlColors
 import com.krnl.launcher.util.Haptics
 import java.util.Locale
@@ -69,11 +69,7 @@ fun SystemDeckScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "Screen Time",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.textPrimary
-            )
+            KrnlText(text = "Screen Time", style = KrnlType.titleLarge, color = colors.textPrimary)
             KrnlChipButton(
                 label = "CLOSE",
                 onClick = {
@@ -108,9 +104,9 @@ fun SystemDeckScreen(
                 Spacer(Modifier.height(12.dp))
 
                 if (!state.wellbeing.hasPermission) {
-                    Text(
+                    KrnlText(
                         text = "Grant Usage Access to view your daily screen time and per-app breakdown completely offline.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = KrnlType.bodyMedium,
                         color = colors.textSecondary
                     )
                     Spacer(Modifier.height(10.dp))
@@ -159,18 +155,18 @@ fun SystemDeckScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
+                                        KrnlText(
                                             text = app.label,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            style = KrnlType.bodyMedium,
                                             color = colors.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text(
+                                        KrnlText(
                                             text = app.formattedDuration,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = KrnlType.labelSmall,
                                             color = colors.accent
                                         )
                                     }
@@ -194,9 +190,9 @@ fun SystemDeckScreen(
                 ) {
                     SectionHeader(tag = "AUDIO", title = "PLAYER TILE", trailing = "SETUP")
                     Spacer(Modifier.height(8.dp))
-                    Text(
+                    KrnlText(
                         text = "Allow notification access so the home record spins with live controls whenever anything plays.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = KrnlType.bodyMedium,
                         color = colors.textSecondary
                     )
                     Spacer(Modifier.height(10.dp))
@@ -231,16 +227,16 @@ fun SystemDeckScreen(
                         .padding(12.dp)
                 ) {
                     if (scratchpad.isEmpty()) {
-                        Text(
+                        KrnlText(
                             text = "Capture a quick thought without opening distracting apps...",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = KrnlType.bodyMedium,
                             color = colors.textMuted
                         )
                     }
                     BasicTextField(
                         value = scratchpad,
                         onValueChange = onScratchpadChange,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.textPrimary),
+                        textStyle = KrnlType.bodyMedium.copy(color = colors.textPrimary),
                         cursorBrush = SolidColor(colors.accent),
                         minLines = 3,
                         maxLines = 7,
@@ -280,8 +276,8 @@ fun SystemDeckScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(text = "UPTIME", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
-                    Text(text = state.telemetry.uptimeFormatted, style = MaterialTheme.typography.labelSmall, color = colors.textPrimary)
+                    KrnlText(text = "UPTIME", style = KrnlType.labelSmall, color = colors.textMuted)
+                    KrnlText(text = state.telemetry.uptimeFormatted, style = KrnlType.labelSmall, color = colors.textPrimary)
                 }
             }
 
@@ -314,18 +310,14 @@ private fun StatCell(
             .padding(vertical = 10.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
+        KrnlText(
             text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            style = KrnlType.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = if (highlight) colors.accent else colors.textPrimary,
             maxLines = 1
         )
         Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.textMuted
-        )
+        KrnlText(text = label, style = KrnlType.labelSmall, color = colors.textMuted)
     }
 }
 
@@ -334,8 +326,8 @@ private fun TelemetryRow(label: String, value: String, ratio: Float) {
     val colors = LocalKrnlColors.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = colors.accent)
-            Text(text = value, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
+            KrnlText(text = label, style = KrnlType.labelSmall, color = colors.accent)
+            KrnlText(text = value, style = KrnlType.labelSmall, color = colors.textSecondary)
         }
         Spacer(Modifier.height(5.dp))
         SegmentedBar(progress = ratio, segments = 24, height = 4.dp)

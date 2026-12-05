@@ -5,6 +5,7 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
@@ -53,14 +54,21 @@ fun formatDuration(ms: Long): String {
     }
 }
 
-class UsageStatsRepository(private val context: Context) {
+class UsageStatsRepository(
+    private val context: Context,
+    private val labelLookup: (String) -> String? = { null },
+    private val labelStore: (String, String) -> Unit = { _, _ -> }
+) {
 
     private val usageStatsManager =
         context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+    private val histPrefs: SharedPreferences =
+        context.getSharedPreferences("krnl_usage_hist", Context.MODE_PRIVATE)
 
     fun hasUsagePermission(): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
             appOps.unsafeCheckOpNoThrow(
                 AppOpsManager.OPSTR_GET_USAGE_STATS,
                 Process.myUid(),
@@ -101,7 +109,7 @@ class UsageStatsRepository(private val context: Context) {
         history = null
     }
 
-    fun snapshotToday(labelByPackage: Map<String, String>): DigitalWellbeingSnapshot {
+    fun snapshotToday(): DigitalWellbeingSnapshot {
         val manager = usageStatsManager
         if (!hasUsagePermission() || manager == null) {
             return DigitalWellbeingSnapshot(hasPermission = false)
@@ -125,11 +133,14 @@ class UsageStatsRepository(private val context: Context) {
         val perApp = HashMap<String, Long>()
         sessions.forEach { perApp[it.pkg] = (perApp[it.pkg] ?: 0L) + (it.end - it.start) }
         val counted = perApp.filterValues { it >= MIN_APP_MS }.keys
-        val countedSessions = sessions.filter { it.pkg in counted }
+        val merged = Intervals.merge(sessions.mapNotNull { if (it.pkg in counted) it.start to it.end else null })
 
         val hourly = LongArray(24)
-        countedSessions.forEach { HourlyBuckets.add(hourly, zone, dayStart, dayEnd, it.start, it.end) }
-        val totalMs = Intervals.unionLength(countedSessions.map { it.start to it.end })
+        var totalMs = 0L
+        for ((s, e) in merged) {
+            totalMs += e - s
+            HourlyBuckets.add(hourly, zone, dayStart, dayEnd, s, e)
+        }
 
         val pm = context.packageManager
         val topApps = perApp.entries
@@ -137,16 +148,18 @@ class UsageStatsRepository(private val context: Context) {
             .sortedByDescending { it.value }
             .take(8)
             .map { (pkg, ms) ->
-                val label = labelByPackage[pkg] ?: runCatching {
-                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-                }.getOrDefault(pkg.substringAfterLast('.'))
+                val label = labelLookup(pkg)
+                    ?: runCatching {
+                        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().also { labelStore(pkg, it) }
+                    }.getOrDefault(pkg.substringAfterLast('.'))
                 AppUsageStat(packageName = pkg, label = label, durationMs = ms)
             }
 
         val hist = historyFor(manager, zone, today, dayStart, nowMs)
-        val elapsed = nowMs - dayStart
         val avgSoFar = if (hist.pastDayBuckets.isEmpty()) 0L else {
-            hist.pastDayBuckets.map { usedBefore(it, elapsed) }.average().toLong()
+            var sum = 0L
+            for (b in hist.pastDayBuckets) sum += usedBefore(b, now.hour, now.minute)
+            sum / hist.pastDayBuckets.size
         }
 
         return DigitalWellbeingSnapshot(
@@ -172,46 +185,74 @@ class UsageStatsRepository(private val context: Context) {
         if (cached != null && cached.dayStartMs == todayStart && nowMs - cached.computedAtMs < HISTORY_TTL_MS) {
             return cached
         }
-        val days = mutableListOf<LongArray>()
+        val zoneId = zone.id
+        if (histPrefs.getString(KEY_ZONE, null) != zoneId) {
+            histPrefs.edit().clear().putString(KEY_ZONE, zoneId).apply()
+        }
+        val keepKeys = HashSet<String>(HISTORY_DAYS + 1).also { it.add(KEY_ZONE) }
+        val editor = histPrefs.edit()
+        var dirty = false
+        val days = ArrayList<LongArray>(HISTORY_DAYS)
+
         for (back in 1..HISTORY_DAYS) {
             val day = today.minusDays(back.toLong())
+            val key = day.toString()
+            keepKeys.add(key)
+            val saved = histPrefs.getString(key, null)
+            if (saved != null) {
+                if (saved.isNotEmpty()) decodeBuckets(saved)?.let { days.add(it) }
+                continue
+            }
             val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val sessions = collectSessions(manager, start, end, nowMs) {}
+            if (sessions.isEmpty()) {
+                editor.putString(key, "")
+                dirty = true
+                continue
+            }
             val perApp = HashMap<String, Long>()
             sessions.forEach { perApp[it.pkg] = (perApp[it.pkg] ?: 0L) + (it.end - it.start) }
-            val counted = sessions.filter { (perApp[it.pkg] ?: 0L) >= MIN_APP_MS }
-            if (counted.isEmpty()) continue
+            val merged = Intervals.merge(
+                sessions.mapNotNull { if ((perApp[it.pkg] ?: 0L) >= MIN_APP_MS) it.start to it.end else null }
+            )
+            if (merged.isEmpty()) {
+                editor.putString(key, "")
+                dirty = true
+                continue
+            }
             val buckets = LongArray(24)
-            val merged = mergeIntervals(counted.map { it.start to it.end })
             merged.forEach { (s, e) -> HourlyBuckets.add(buckets, zone, start, end, s, e) }
-            days += buckets
+            editor.putString(key, encodeBuckets(buckets))
+            dirty = true
+            days.add(buckets)
         }
+
+        for (existing in histPrefs.all.keys) {
+            if (existing !in keepKeys) {
+                editor.remove(existing)
+                dirty = true
+            }
+        }
+        if (dirty) editor.apply()
         return History(todayStart, nowMs, days).also { history = it }
     }
 
-    private fun mergeIntervals(intervals: List<Pair<Long, Long>>): List<Pair<Long, Long>> {
-        val sorted = intervals.sortedBy { it.first }
-        val out = mutableListOf<Pair<Long, Long>>()
-        for (iv in sorted) {
-            val last = out.lastOrNull()
-            if (last != null && iv.first <= last.second) {
-                out[out.lastIndex] = last.first to maxOf(last.second, iv.second)
-            } else {
-                out += iv
-            }
-        }
+    private fun encodeBuckets(b: LongArray): String = b.joinToString(",")
+
+    private fun decodeBuckets(raw: String): LongArray? {
+        val parts = raw.split(',')
+        if (parts.size != 24) return null
+        val out = LongArray(24)
+        for (i in 0 until 24) out[i] = parts[i].toLongOrNull() ?: return null
         return out
     }
 
-    private fun usedBefore(buckets: LongArray, elapsedMs: Long): Long {
-        val fullHours = (elapsedMs / HOUR_MS).toInt().coerceIn(0, 24)
+    private fun usedBefore(buckets: LongArray, hour: Int, minute: Int): Long {
+        val h = hour.coerceIn(0, 23)
         var sum = 0L
-        for (i in 0 until fullHours) sum += buckets[i]
-        if (fullHours < 24) {
-            val frac = (elapsedMs % HOUR_MS).toDouble() / HOUR_MS
-            sum += (buckets[fullHours] * frac).toLong()
-        }
+        for (i in 0 until h) sum += buckets[i]
+        sum += (buckets[h] * (minute.coerceIn(0, 59) / 60.0)).toLong()
         return sum
     }
 
@@ -229,7 +270,7 @@ class UsageStatsRepository(private val context: Context) {
         onUnlock: (Long) -> Unit
     ): List<Session> {
         if (toMs <= fromMs) return emptyList()
-        val out = mutableListOf<Session>()
+        val out = ArrayList<Session>(32)
         val resumed = HashMap<String, MutableSet<String>>()
         val starts = HashMap<String, Long>()
 
@@ -242,6 +283,7 @@ class UsageStatsRepository(private val context: Context) {
         }
 
         fun closeAll(at: Long) {
+            if (starts.isEmpty()) return
             starts.keys.toList().forEach { close(it, at) }
         }
 
@@ -257,7 +299,7 @@ class UsageStatsRepository(private val context: Context) {
             val activity = event.className ?: pkg
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    val set = resumed.getOrPut(pkg) { HashSet() }
+                    val set = resumed.getOrPut(pkg) { HashSet(2) }
                     if (set.isEmpty()) starts[pkg] = ts
                     set += activity
                 }
@@ -278,6 +320,7 @@ class UsageStatsRepository(private val context: Context) {
     }
 
     private companion object {
+        const val KEY_ZONE = "_zone"
         const val HOUR_MS = 3_600_000L
         const val MAX_SESSION_MS = 4 * HOUR_MS
         const val MIN_APP_MS = 30_000L

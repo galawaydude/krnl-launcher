@@ -1,17 +1,17 @@
 package com.krnl.launcher.ui.theme
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.krnl.launcher.data.model.KrnlThemeId
 
@@ -187,94 +187,93 @@ fun paletteFor(themeId: KrnlThemeId): KrnlColors = when (themeId) {
 
 val LocalKrnlColors = staticCompositionLocalOf { paletteFor(KrnlThemeId.TOKYO_NIGHT) }
 
-val KrnlTypography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Light,
-        fontSize = 36.sp,
-        lineHeight = 40.sp,
-        letterSpacing = (-1.0).sp
-    ),
-    headlineMedium = TextStyle(
+object KrnlType {
+    val headlineMedium = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.SemiBold,
         fontSize = 26.sp,
         lineHeight = 30.sp,
         letterSpacing = (-0.6).sp
-    ),
-    titleLarge = TextStyle(
+    )
+    val titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 20.sp,
         lineHeight = 26.sp
-    ),
-    titleMedium = TextStyle(
+    )
+    val titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 19.sp
-    ),
-    bodyLarge = TextStyle(
+    )
+    val bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 21.sp
-    ),
-    bodyMedium = TextStyle(
+    )
+    val bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 18.sp
-    ),
-    labelMedium = TextStyle(
+    )
+    val labelMedium = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
         letterSpacing = 1.1.sp
-    ),
-    labelSmall = TextStyle(
+    )
+    val labelSmall = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 10.sp,
         lineHeight = 13.sp,
         letterSpacing = 1.0.sp
     )
-)
+}
+
+@Composable
+fun KrnlText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip
+) {
+    BasicText(
+        text = text,
+        style = style.copy(color = color),
+        modifier = modifier,
+        maxLines = maxLines,
+        overflow = overflow
+    )
+}
+
+@Composable
+fun KrnlText(
+    text: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip
+) {
+    BasicText(
+        text = text,
+        style = style,
+        modifier = modifier,
+        maxLines = maxLines,
+        overflow = overflow
+    )
+}
 
 @Composable
 fun KrnlTheme(
     themeId: KrnlThemeId,
     content: @Composable () -> Unit
 ) {
-    val palette = paletteFor(themeId)
-    val colorScheme = if (palette.isLight) {
-        lightColorScheme(
-            primary = palette.accent,
-            background = palette.bg,
-            surface = palette.surface,
-            onPrimary = palette.onAccent,
-            onBackground = palette.textPrimary,
-            onSurface = palette.textPrimary,
-            error = palette.danger
-        )
-    } else {
-        darkColorScheme(
-            primary = palette.accent,
-            background = palette.bg,
-            surface = palette.surface,
-            onPrimary = palette.onAccent,
-            onBackground = palette.textPrimary,
-            onSurface = palette.textPrimary,
-            error = palette.danger
-        )
-    }
-
-    CompositionLocalProvider(LocalKrnlColors provides palette) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = KrnlTypography,
-            content = content
-        )
-    }
+    CompositionLocalProvider(LocalKrnlColors provides paletteFor(themeId), content = content)
 }

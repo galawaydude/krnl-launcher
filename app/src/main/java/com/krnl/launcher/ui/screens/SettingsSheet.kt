@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,11 +28,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.data.model.KrnlThemeId
+import com.krnl.launcher.domain.PlayerMode
 import com.krnl.launcher.ui.components.KrnlChipButton
 import com.krnl.launcher.ui.components.SectionHeader
+import com.krnl.launcher.ui.theme.KrnlText
+import com.krnl.launcher.ui.theme.KrnlType
 import com.krnl.launcher.ui.theme.LocalKrnlColors
 import com.krnl.launcher.ui.theme.paletteFor
-import com.krnl.launcher.domain.PlayerMode
 import com.krnl.launcher.util.Haptics
 
 @Composable
@@ -72,11 +72,7 @@ fun SettingsOverlay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "Settings",
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.textPrimary
-            )
+            KrnlText(text = "Settings", style = KrnlType.titleLarge, color = colors.textPrimary)
             KrnlChipButton(
                 label = "DONE",
                 onClick = {
@@ -160,21 +156,21 @@ fun SettingsOverlay(
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
+                            KrnlText(
                                 text = theme.displayName,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = KrnlType.titleMedium,
                                 color = if (selected) colors.accent else colors.textPrimary
                             )
-                            Text(
+                            KrnlText(
                                 text = theme.tagline,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = KrnlType.labelSmall,
                                 color = colors.textMuted
                             )
                         }
                         if (selected) {
-                            Text(
+                            KrnlText(
                                 text = "ACTIVE",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                style = KrnlType.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = colors.accent
                             )
                         }
@@ -221,15 +217,11 @@ fun SettingsOverlay(
                         .border(1.dp, colors.border, cardShape)
                         .padding(14.dp)
                 ) {
-                    Text(
-                        text = "Mindful Pause Duration",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary
-                    )
+                    KrnlText(text = "Mindful Pause Duration", style = KrnlType.titleMedium, color = colors.textPrimary)
                     Spacer(Modifier.height(3.dp))
-                    Text(
+                    KrnlText(
                         text = "Countdown before opening apps you marked for Mindful Pause",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = KrnlType.bodyMedium,
                         color = colors.textMuted
                     )
                     Spacer(Modifier.height(10.dp))
@@ -285,15 +277,11 @@ fun SettingsOverlay(
                     .border(1.dp, colors.border, RoundedCornerShape(14.dp))
                     .padding(14.dp)
             ) {
-                Text(
-                    text = "100% OFFLINE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.accent
-                )
+                KrnlText(text = "100% OFFLINE", style = KrnlType.labelSmall, color = colors.accent)
                 Spacer(Modifier.height(4.dp))
-                Text(
+                KrnlText(
                     text = "KRNL requests zero network permissions. No telemetry, no cloud sync, no ads. All wellbeing & usage data stays strictly on your device.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = KrnlType.bodyMedium,
                     color = colors.textSecondary
                 )
             }
@@ -320,9 +308,9 @@ private fun ChoiceCard(
             .border(1.dp, colors.border, shape)
             .padding(14.dp)
     ) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        KrnlText(text = title, style = KrnlType.titleMedium, color = colors.textPrimary)
         Spacer(Modifier.height(3.dp))
-        Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
+        KrnlText(text = subtitle, style = KrnlType.bodyMedium, color = colors.textMuted)
         Spacer(Modifier.height(10.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEachIndexed { i, label ->
@@ -357,14 +345,14 @@ private fun SettingToggleRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+            KrnlText(text = title, style = KrnlType.titleMedium, color = colors.textPrimary)
             Spacer(Modifier.height(2.dp))
-            Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+            KrnlText(text = subtitle, style = KrnlType.labelSmall, color = colors.textMuted)
         }
         Spacer(Modifier.width(10.dp))
-        Text(
+        KrnlText(
             text = if (checked) "ON" else "OFF",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            style = KrnlType.labelMedium.copy(fontWeight = FontWeight.Bold),
             color = if (checked) colors.accent else colors.textMuted
         )
     }

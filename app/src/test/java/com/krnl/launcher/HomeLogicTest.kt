@@ -180,4 +180,35 @@ class HomeLogicTest {
     fun layoutScrollsWhenTooShortLikeLandscape() {
         assertTrue(HomeLayout.solve(width = 504.dp, height = 340.dp).scrolls)
     }
+
+    @Test
+    fun layoutDegenerateWidthPreservesPositiveColumns() {
+        val l = HomeLayout.solve(width = 10.dp, height = 800.dp)
+        assertTrue(l.colW > 0.dp)
+        assertTrue(l.stageH >= 168.dp)
+        assertTrue(l.wellH >= 132.dp)
+        assertTrue(l.appRowH >= 76.dp)
+    }
+
+    @Test
+    fun pinSlotsRejectEmptyBlankAndZeroMax() {
+        assertEquals(listOf("a"), PinSlots.add(listOf("a"), "-", { true }, 12))
+        assertEquals(listOf("a"), PinSlots.add(listOf("a"), "  ", { true }, 12))
+        assertEquals(listOf("a"), PinSlots.set(listOf("a"), 0, "-", 12))
+        assertEquals(emptyList<String>(), PinSlots.move(listOf("a"), "a", 1, 0))
+    }
+
+    @Test
+    fun mergedOverlappingSessionsConserveHourlySumAndCapAtOneHour() {
+        val raw = listOf(
+            10 * hour to 10 * hour + 40 * 60_000L,
+            10 * hour + 10 * 60_000L to 10 * hour + 50 * 60_000L,
+            10 * hour + 45 * 60_000L to 11 * hour + 15 * 60_000L
+        )
+        val merged = Intervals.merge(raw)
+        val buckets = LongArray(24)
+        merged.forEach { (s, e) -> HourlyBuckets.add(buckets, utc, 0L, 24 * hour, s, e) }
+        assertEquals(Intervals.unionLength(raw), buckets.sum())
+        assertTrue(buckets.all { it in 0L..hour })
+    }
 }

@@ -9,6 +9,7 @@ import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.data.model.KrnlThemeId
 import com.krnl.launcher.data.model.SystemTelemetry
+import com.krnl.launcher.data.model.compactSpeed
 import com.krnl.launcher.data.repository.DigitalWellbeingSnapshot
 import com.krnl.launcher.domain.CliResult
 import com.krnl.launcher.domain.CommandParser
@@ -28,9 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,14 +42,25 @@ sealed interface LauncherNavEvent {
 }
 
 @Immutable
-data class LauncherUiState(
-    val settings: KrnlSettings = KrnlSettings(),
-    val allApps: List<AppEntry> = emptyList(),
-    val pinSlots: List<AppEntry?> = List(KrnlSettings.MAX_PINS) { null },
-    val filteredApps: List<AppEntry> = emptyList(),
+data class NetSpeedState(
+    val down: String = "0K",
+    val up: String = "0K"
+)
+
+@Immutable
+data class DrawerUiState(
     val query: String = "",
     val cliResult: CliResult = CliResult.None,
     val showHiddenVault: Boolean = false,
+    val filteredApps: List<AppEntry> = emptyList(),
+    val allAppsCount: Int = 0,
+    val sharedLabels: Set<String> = emptySet()
+)
+
+@Immutable
+data class LauncherUiState(
+    val settings: KrnlSettings = KrnlSettings(),
+    val pinSlots: List<AppEntry?> = List(KrnlSettings.MAX_PINS) { null },
     val telemetry: SystemTelemetry = SystemTelemetry(),
     val wellbeing: DigitalWellbeingSnapshot = DigitalWellbeingSnapshot(),
     val media: MediaPlaybackInfo = MediaPlaybackInfo(),
@@ -58,12 +68,6 @@ data class LauncherUiState(
     val pendingGuardedApp: AppEntry? = null,
     val selectedActionApp: AppEntry? = null
 ) {
-    val primaryPins: List<AppEntry?>
-        get() = pinSlots.subList(0, KrnlSettings.PRIMARY_PINS)
-
-    val stagePins: List<AppEntry?>
-        get() = pinSlots.subList(KrnlSettings.PRIMARY_PINS, KrnlSettings.MAX_PINS)
-
     val nowPlayingTitle: String
         get() = media.title.ifBlank { settings.lastMediaTitle }
 
@@ -82,27 +86,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val _query = MutableStateFlow("")
     private val _showHiddenVault = MutableStateFlow(false)
-    private val _telemetry = MutableStateFlow(telemetryRepo.snapshot())
+    private val _drawerOpen = MutableStateFlow(false)
+    private val _telemetry = MutableStateFlow(SystemTelemetry())
+    private val _netSpeed = MutableStateFlow(NetSpeedState())
     private val _wellbeing = MutableStateFlow(DigitalWellbeingSnapshot())
     private val _pendingGuardedApp = MutableStateFlow<AppEntry?>(null)
     private val _selectedActionApp = MutableStateFlow<AppEntry?>(null)
     private val _nowMs = MutableStateFlow(System.currentTimeMillis())
+
+    val netSpeed: StateFlow<NetSpeedState> = _netSpeed.asStateFlow()
 
     private val _events = MutableSharedFlow<LauncherNavEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<LauncherNavEvent> = _events.asSharedFlow()
 
     private var scratchpadSaveJob: Job? = null
     private var wellbeingJob: Job? = null
+    private var resumeJob: Job? = null
 
-    private val _scratchpadDraft = MutableStateFlow("")
+    private val _scratchpadDraft = MutableStateFlow(settingsRepo.settings.value.scratchpad)
     val scratchpadDraft: StateFlow<String> = _scratchpadDraft.asStateFlow()
-    private var scratchpadHydrated = false
 
     val uiState: StateFlow<LauncherUiState> = combine(
         settingsRepo.settings,
         appRepo.apps,
-        _query,
-        _showHiddenVault,
         _telemetry,
         _wellbeing,
         mediaRepo.playback,
@@ -113,20 +119,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val settings = values[0] as KrnlSettings
         @Suppress("UNCHECKED_CAST")
         val apps = values[1] as List<AppEntry>
-        val query = values[2] as String
-        val showHidden = values[3] as Boolean
-        val telemetry = values[4] as SystemTelemetry
-        val wellbeing = values[5] as DigitalWellbeingSnapshot
-        val media = values[6] as MediaPlaybackInfo
-        val pendingGuarded = values[7] as AppEntry?
-        val actionApp = values[8] as AppEntry?
-        val nowMs = values[9] as Long
+        val telemetry = values[2] as SystemTelemetry
+        val wellbeing = values[3] as DigitalWellbeingSnapshot
+        val media = values[4] as MediaPlaybackInfo
+        val pendingGuarded = values[5] as AppEntry?
+        val actionApp = values[6] as AppEntry?
+        val nowMs = values[7] as Long
 
-        val appByKey = apps.associateBy { it.key }
         val slots = List(KrnlSettings.MAX_PINS) { i ->
-            settings.pinnedKeys.getOrNull(i)
-                ?.let { appByKey[it] }
-                ?.takeUnless { settings.hiddenKeys.contains(it.key) }
+            val key = settings.pinnedKeys.getOrNull(i)
+            if (key == null || key in settings.hiddenKeys) null else apps.firstOrNull { it.key == key }
         }
 
         val stage = StageResolver.resolve(
@@ -136,14 +138,38 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             nowMs = nowMs
         )
 
-        val cliResult = CommandParser.parse(query)
+        LauncherUiState(
+            settings = settings,
+            pinSlots = slots,
+            telemetry = telemetry,
+            wellbeing = wellbeing,
+            media = media,
+            stage = stage,
+            pendingGuardedApp = pendingGuarded,
+            selectedActionApp = actionApp
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = LauncherUiState(settings = settingsRepo.settings.value)
+    )
 
+    val drawerState: StateFlow<DrawerUiState> = combine(
+        _drawerOpen,
+        settingsRepo.settings,
+        appRepo.apps,
+        _query,
+        _showHiddenVault
+    ) { open, settings, apps, query, showHidden ->
+        if (!open) {
+            return@combine DrawerUiState(query = query, showHiddenVault = showHidden)
+        }
+        val cliResult = CommandParser.parse(query)
         val visibleApps = if (showHidden) {
             apps.filter { settings.hiddenKeys.contains(it.key) }
         } else {
             apps.filterNot { settings.hiddenKeys.contains(it.key) }
         }
-
         val trimmedQuery = query.trimStart()
         val filtered = if (query.isBlank() || trimmedQuery.startsWith(">") || trimmedQuery.startsWith("/") || trimmedQuery.startsWith("=")) {
             visibleApps.sortedBy { it.displayLabel(settings.aliases).lowercase() }
@@ -163,45 +189,33 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 )
                 .map { it.first }
         }
-
-        LauncherUiState(
-            settings = settings,
-            allApps = apps,
-            pinSlots = slots,
-            filteredApps = filtered,
+        val shared = apps.groupingBy { it.displayLabel(settings.aliases).lowercase(java.util.Locale.US) }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+        DrawerUiState(
             query = query,
             cliResult = cliResult,
             showHiddenVault = showHidden,
-            telemetry = telemetry,
-            wellbeing = wellbeing,
-            media = media,
-            stage = stage,
-            pendingGuardedApp = pendingGuarded,
-            selectedActionApp = actionApp
+            filteredApps = filtered,
+            allAppsCount = apps.size,
+            sharedLabels = shared
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = LauncherUiState()
+        initialValue = DrawerUiState()
     )
 
     init {
         viewModelScope.launch {
             appRepo.apps.collect { apps ->
                 if (apps.isNotEmpty()) {
-                    if (!settingsRepo.settings.first().hasInitializedDefaults) {
+                    if (!settingsRepo.settings.value.hasInitializedDefaults) {
                         val defaults = withContext(Dispatchers.IO) { appRepo.resolveDefaultSlots(apps) }
                         settingsRepo.initializeDefaultPinsIfNeeded(defaults)
                     }
-                    refreshWellbeing(apps)
-                }
-            }
-        }
-        viewModelScope.launch {
-            settingsRepo.settings.collect { settings ->
-                if (!scratchpadHydrated) {
-                    _scratchpadDraft.value = settings.scratchpad
-                    scratchpadHydrated = true
+                    refreshWellbeing()
                 }
             }
         }
@@ -229,22 +243,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         mediaRepo.refreshSessions()
     }
 
-    fun refreshTelemetry() {
-        _nowMs.value = System.currentTimeMillis()
-        viewModelScope.launch(Dispatchers.IO) {
-            val fresh = telemetryRepo.snapshot()
-            _telemetry.update { prev -> fresh.copy(rxBytesPerSec = prev.rxBytesPerSec, txBytesPerSec = prev.txBytesPerSec) }
-        }
-        refreshWellbeing(appRepo.apps.value)
-        mediaRepo.refreshSessions()
+    fun setDrawerOpen(open: Boolean) {
+        _drawerOpen.value = open
+        if (open) appRepo.ensureAllLabelsResolved()
     }
 
-    fun tick() {
+    fun refreshTelemetry(includeSystemStats: Boolean = false) {
         _nowMs.value = System.currentTimeMillis()
+        if (includeSystemStats) {
+            viewModelScope.launch(Dispatchers.IO) {
+                _telemetry.value = telemetryRepo.snapshot()
+            }
+        }
+        refreshWellbeing()
+        mediaRepo.refreshSessions()
     }
 
     fun onHomePressed() {
         _query.value = ""
+        _drawerOpen.value = false
         _selectedActionApp.value = null
         _showHiddenVault.value = false
         if (_pendingGuardedApp.value != null) resistGuardedLaunch()
@@ -254,53 +271,58 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun refreshNetworkSpeed() {
         viewModelScope.launch(Dispatchers.IO) {
             val (rx, tx) = telemetryRepo.sampleNetworkSpeed()
-            _telemetry.update { it.copy(rxBytesPerSec = rx, txBytesPerSec = tx) }
+            val next = NetSpeedState(compactSpeed(rx), compactSpeed(tx))
+            if (_netSpeed.value != next) _netSpeed.value = next
         }
     }
 
-    private fun refreshWellbeing(apps: List<AppEntry>) {
+    private fun refreshWellbeing() {
         if (wellbeingJob?.isActive == true) return
         wellbeingJob = viewModelScope.launch(Dispatchers.IO) {
-            val labels = apps.filterNot { it.isWorkProfile }.associate { it.packageName to it.label }
-            _wellbeing.value = runCatching { usageRepo.snapshotToday(labels) }.getOrElse { _wellbeing.value }
+            _wellbeing.value = runCatching { usageRepo.snapshotToday() }.getOrElse { _wellbeing.value }
         }
     }
 
     fun onQueryChange(newQuery: String) {
         _query.value = newQuery
-        val state = uiState.value
+        val settings = settingsRepo.settings.value
         val trimmed = newQuery.trim()
-        if (state.settings.autoLaunchSingleMatch &&
+        if (settings.autoLaunchSingleMatch &&
             trimmed.length >= 2 &&
             !trimmed.startsWith(">") &&
             !trimmed.startsWith("/") &&
             !trimmed.startsWith("=") &&
             CommandParser.parse(trimmed) is CliResult.None
         ) {
-            val matches = computeInstantMatches(trimmed, state)
+            val matches = computeInstantMatches(trimmed, settings)
             if (matches.size == 1) {
                 requestLaunch(matches.first())
                 _query.value = ""
+                _drawerOpen.value = false
                 _events.tryEmit(LauncherNavEvent.CloseOverlays)
             }
         }
     }
 
-    private fun computeInstantMatches(query: String, state: LauncherUiState): List<AppEntry> {
-        val visible = if (state.showHiddenVault) {
-            state.allApps.filter { state.settings.hiddenKeys.contains(it.key) }
-        } else {
-            state.allApps.filterNot { state.settings.hiddenKeys.contains(it.key) }
+    private fun computeInstantMatches(query: String, settings: KrnlSettings): List<AppEntry> {
+        val apps = appRepo.apps.value
+        val showHidden = _showHiddenVault.value
+        val matches = ArrayList<AppEntry>(2)
+        for (app in apps) {
+            val hidden = settings.hiddenKeys.contains(app.key)
+            if (hidden != showHidden) continue
+            val display = app.displayLabel(settings.aliases)
+            if (FuzzyMatcher.score(query, display) > 0 || FuzzyMatcher.score(query, app.label) > 0) {
+                matches.add(app)
+                if (matches.size > 1) return matches
+            }
         }
-        return visible.filter { app ->
-            val display = app.displayLabel(state.settings.aliases)
-            FuzzyMatcher.score(query, display) > 0 || FuzzyMatcher.score(query, app.label) > 0
-        }
+        return matches
     }
 
     fun submitQuery() {
-        val state = uiState.value
-        when (val result = state.cliResult) {
+        val dState = drawerState.value
+        when (val result = dState.cliResult) {
             is CliResult.SwitchTheme -> {
                 setTheme(result.themeId)
                 _query.value = ""
@@ -312,19 +334,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             is CliResult.OpenSystemDeck -> {
                 _query.value = ""
+                _drawerOpen.value = false
                 _events.tryEmit(LauncherNavEvent.OpenSystemDeck)
             }
             is CliResult.OpenSettings -> {
                 _query.value = ""
+                _drawerOpen.value = false
                 _events.tryEmit(LauncherNavEvent.OpenSettings)
             }
             is CliResult.CalcOutput -> Unit
             is CliResult.InfoMessage -> Unit
             is CliResult.None -> {
-                val top = state.filteredApps.firstOrNull()
+                val top = dState.filteredApps.firstOrNull()
                 if (top != null) {
                     requestLaunch(top)
                     _query.value = ""
+                    _drawerOpen.value = false
                     _events.tryEmit(LauncherNavEvent.CloseOverlays)
                 }
             }
@@ -340,7 +365,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun requestLaunch(app: AppEntry) {
-        if (uiState.value.settings.guardedKeys.contains(app.key)) {
+        if (settingsRepo.settings.value.guardedKeys.contains(app.key)) {
             _pendingGuardedApp.value = app
         } else {
             launchNow(app)
@@ -349,7 +374,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun launchNow(app: AppEntry) {
         if (!appRepo.launch(app)) {
-            val name = app.displayLabel(uiState.value.settings.aliases)
+            val name = app.displayLabel(settingsRepo.settings.value.aliases)
             _events.tryEmit(LauncherNavEvent.Toast("Can't open $name"))
         }
     }
@@ -357,14 +382,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun confirmGuardedLaunch() {
         val app = _pendingGuardedApp.value ?: return
         _pendingGuardedApp.value = null
-        viewModelScope.launch { settingsRepo.recordGuardedOpened() }
+        settingsRepo.recordGuardedOpened()
         launchNow(app)
     }
 
     fun resistGuardedLaunch() {
         if (_pendingGuardedApp.value != null) {
             _pendingGuardedApp.value = null
-            viewModelScope.launch { settingsRepo.recordGuardedResisted() }
+            settingsRepo.recordGuardedResisted()
             _events.tryEmit(LauncherNavEvent.Toast("Skipped · nice"))
         }
     }
@@ -377,17 +402,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _selectedActionApp.value = null
     }
 
-    fun togglePin(app: AppEntry) = viewModelScope.launch {
-        if (uiState.value.settings.pinnedKeys.contains(app.key)) {
+    fun togglePin(app: AppEntry) {
+        val settings = settingsRepo.settings.value
+        if (settings.pinnedKeys.contains(app.key)) {
             settingsRepo.unpin(app.key)
         } else {
             val installed = appRepo.apps.value.mapTo(HashSet()) { it.key }
-            val ok = settingsRepo.pin(app.key) { it in installed && it !in uiState.value.settings.hiddenKeys }
+            val ok = settingsRepo.pin(app.key) { it in installed && it !in settings.hiddenKeys }
             if (!ok) _events.tryEmit(LauncherNavEvent.Toast("Home is full · unpin a tile first"))
         }
     }
-    fun setSlot(index: Int, app: AppEntry) = viewModelScope.launch {
-        if (uiState.value.settings.hiddenKeys.contains(app.key)) settingsRepo.toggleHidden(app.key)
+
+    fun setSlot(index: Int, app: AppEntry) {
+        if (settingsRepo.settings.value.hiddenKeys.contains(app.key)) settingsRepo.toggleHidden(app.key)
         settingsRepo.setSlot(index, app.key)
         _query.value = ""
         _showHiddenVault.value = false
@@ -397,10 +424,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _query.value = newQuery
     }
 
-    fun movePin(app: AppEntry, delta: Int) = viewModelScope.launch { settingsRepo.movePin(app.key, delta) }
-    fun toggleHidden(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleHidden(app.key) }
-    fun toggleGuarded(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleGuarded(app.key) }
-    fun setAlias(app: AppEntry, alias: String) = viewModelScope.launch { settingsRepo.setAlias(app.key, alias) }
+    fun movePin(app: AppEntry, delta: Int) = settingsRepo.movePin(app.key, delta)
+    fun toggleHidden(app: AppEntry) = settingsRepo.toggleHidden(app.key)
+    fun toggleGuarded(app: AppEntry) = settingsRepo.toggleGuarded(app.key)
+    fun setAlias(app: AppEntry, alias: String) = settingsRepo.setAlias(app.key, alias)
 
     fun openAppInfo(app: AppEntry) = appRepo.openAppInfo(app)
     fun requestUninstall(app: AppEntry) = appRepo.requestUninstall(app)
@@ -408,11 +435,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun openDefaultHomeSettings() = appRepo.openDefaultHomeSettings()
     fun openUsageAccessSettings() = usageRepo.openUsageAccessSettings()
 
-    private var resumeJob: Job? = null
-
     fun mediaTogglePlayPause() {
-        val media = uiState.value.media
-        if (media.hasActiveSession) {
+        if (mediaRepo.playback.value.hasActiveSession) {
             mediaRepo.togglePlayPause()
             return
         }
@@ -421,12 +445,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         resumeJob = viewModelScope.launch {
             delay(1_200L)
             mediaRepo.refreshSessions()
-            if (!uiState.value.media.isPlaying) mediaOpenPlayer()
+            if (!mediaRepo.playback.value.isPlaying) mediaOpenPlayer()
         }
     }
+
     fun mediaSkipNext() = mediaRepo.skipNext()
     fun mediaSkipPrevious() = mediaRepo.skipPrevious()
-    fun mediaOpenPlayer() = mediaRepo.openPlayer(uiState.value.settings.lastMediaPackage)
+    fun mediaOpenPlayer() = mediaRepo.openPlayer(settingsRepo.settings.value.lastMediaPackage)
     fun openNotificationAccessSettings() = mediaRepo.openNotificationAccessSettings()
 
     fun onScratchpadChange(text: String) {
@@ -438,13 +463,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setTheme(themeId: KrnlThemeId) = viewModelScope.launch { settingsRepo.setTheme(themeId) }
-    fun setHaptics(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHaptics(enabled) }
-    fun setAutoLaunchSingleMatch(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoLaunchSingleMatch(enabled) }
-    fun setShowNetworkSpeed(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowNetworkSpeed(enabled) }
-    fun setGuardDelaySeconds(seconds: Int) = viewModelScope.launch { settingsRepo.setGuardDelaySeconds(seconds) }
-    fun setDailyBudgetMinutes(minutes: Int) = viewModelScope.launch { settingsRepo.setDailyBudgetMinutes(minutes) }
-    fun setPlayerMode(mode: PlayerMode) = viewModelScope.launch { settingsRepo.setPlayerMode(mode) }
+    fun setTheme(themeId: KrnlThemeId) = settingsRepo.setTheme(themeId)
+    fun setHaptics(enabled: Boolean) = settingsRepo.setHaptics(enabled)
+    fun setAutoLaunchSingleMatch(enabled: Boolean) = settingsRepo.setAutoLaunchSingleMatch(enabled)
+    fun setShowNetworkSpeed(enabled: Boolean) = settingsRepo.setShowNetworkSpeed(enabled)
+    fun setGuardDelaySeconds(seconds: Int) = settingsRepo.setGuardDelaySeconds(seconds)
+    fun setDailyBudgetMinutes(minutes: Int) = settingsRepo.setDailyBudgetMinutes(minutes)
+    fun setPlayerMode(mode: PlayerMode) = settingsRepo.setPlayerMode(mode)
 
     private companion object {
         const val MEDIA_WRITE_INTERVAL_MS = 60_000L

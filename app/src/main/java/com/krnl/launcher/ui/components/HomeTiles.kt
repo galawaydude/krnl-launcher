@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.luminance
@@ -59,6 +59,7 @@ import com.krnl.launcher.data.repository.DigitalWellbeingSnapshot
 import com.krnl.launcher.data.repository.formatDuration
 import com.krnl.launcher.domain.BudgetMath
 import com.krnl.launcher.ui.theme.KrnlColors
+import com.krnl.launcher.ui.theme.KrnlText
 import com.krnl.launcher.ui.theme.LocalKrnlColors
 import java.util.Locale
 import kotlin.math.abs
@@ -108,7 +109,7 @@ fun PinTile(
     val colors = LocalKrnlColors.current
     if (app == null) {
         Tile(modifier = modifier, onClick = onEmptyClick) {
-            Text(
+            KrnlText(
                 text = "+",
                 style = LabelStyle.copy(fontFamily = Mono, fontSize = 18.sp),
                 color = colors.textMuted,
@@ -131,7 +132,7 @@ fun PinTile(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             AppGlyph(app = app, displayName = displayName, color = fg, size = 24.dp)
-            Text(
+            KrnlText(
                 text = displayName,
                 style = LabelStyle,
                 color = fg,
@@ -155,7 +156,7 @@ fun PinTile(
 fun DateTile(dayOfWeek: String, monthDay: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = LocalKrnlColors.current
     Tile(modifier = modifier, onClick = onClick) {
-        Text(
+        KrnlText(
             text = buildAnnotatedString {
                 withStyle(SpanStyle(color = colors.textSecondary)) { append(dayOfWeek) }
                 withStyle(SpanStyle(color = colors.accent)) { append(" · ") }
@@ -181,14 +182,14 @@ fun NetTile(down: String, up: String, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
+            KrnlText(
                 text = buildAnnotatedString {
                     withStyle(SpanStyle(color = colors.accent, fontWeight = FontWeight.Bold)) { append("↓ ") }
                     withStyle(SpanStyle(color = colors.textPrimary)) { append(down) }
                 },
                 style = style
             )
-            Text(text = "↑ $up", style = style, color = colors.textMuted)
+            KrnlText(text = "↑ $up", style = style, color = colors.textMuted)
         }
     }
 }
@@ -202,7 +203,7 @@ fun RailTile(
 ) {
     val colors = LocalKrnlColors.current
     Tile(modifier = modifier, color = if (accent) colors.accent else colors.surface, onClick = onClick) {
-        Text(
+        KrnlText(
             text = text,
             style = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = 1.8.sp),
             color = if (accent) colors.onAccent else colors.textSecondary,
@@ -215,7 +216,7 @@ fun RailTile(
 fun SearchTile(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = LocalKrnlColors.current
     Tile(modifier = modifier, onClick = onClick) {
-        Text(
+        KrnlText(
             text = buildAnnotatedString {
                 withStyle(SpanStyle(color = colors.accent, fontWeight = FontWeight.Bold)) { append(">  ") }
                 withStyle(SpanStyle(color = colors.textMuted)) { append("search or =calc") }
@@ -296,7 +297,7 @@ fun VinylTile(
                         DeckMode.PAUSED_MEMORY -> "Nothing playing" to if (title.isNotBlank()) "Last · $title" else "Play something anywhere"
                         DeckMode.NEEDS_ACCESS -> "Player" to "Allow notification access"
                     }
-                    Text(
+                    KrnlText(
                         text = line1,
                         style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, letterSpacing = (-0.1).sp),
                         color = if (mode == DeckMode.PLAYING || mode == DeckMode.PAUSED_SESSION) colors.textPrimary else colors.textSecondary,
@@ -304,7 +305,7 @@ fun VinylTile(
                         overflow = TextOverflow.Ellipsis
                     )
                     if (line2.isNotBlank()) {
-                        Text(
+                        KrnlText(
                             text = line2,
                             style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 12.5.sp),
                             color = colors.textSecondary,
@@ -379,7 +380,7 @@ private fun TransportKey(
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        Text(
+        KrnlText(
             text = text,
             style = TextStyle(
                 fontFamily = Mono,
@@ -392,7 +393,7 @@ private fun TransportKey(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDeck(
+private fun DrawScope.drawDeck(
     colors: KrnlColors,
     platterDeg: Float,
     armDeg: Float,
@@ -484,9 +485,9 @@ fun WellbeingTile(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("SCREEN TIME", style = CaptionStyle, color = colors.textMuted)
+                    KrnlText("SCREEN TIME", style = CaptionStyle, color = colors.textMuted)
                     Column {
-                        Text(
+                        KrnlText(
                             text = "See where your day goes.",
                             style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = if (compact) 18.sp else 22.sp, letterSpacing = (-0.4).sp),
                             color = colors.textPrimary,
@@ -495,7 +496,7 @@ fun WellbeingTile(
                         )
                         if (!compact) {
                             Spacer(Modifier.height(4.dp))
-                            Text(
+                            KrnlText(
                                 text = "Read from Android's usage data. Never leaves this phone.",
                                 style = TextStyle(fontFamily = Sans, fontSize = 12.5.sp, lineHeight = 17.sp),
                                 color = colors.textSecondary,
@@ -511,7 +512,7 @@ fun WellbeingTile(
                             .border(1.5.dp, colors.accent, RoundedCornerShape(2.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("ALLOW USAGE ACCESS", style = MonoSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp), color = colors.accent)
+                        KrnlText("ALLOW USAGE ACCESS", style = MonoSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp), color = colors.accent)
                     }
                 }
             }
@@ -536,8 +537,8 @@ fun WellbeingTile(
                     .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 10.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("SCREEN TIME", style = CaptionStyle, color = colors.textMuted, modifier = Modifier.weight(1f))
-                    Text(
+                    KrnlText("SCREEN TIME", style = CaptionStyle, color = colors.textMuted, modifier = Modifier.weight(1f))
+                    KrnlText(
                         text = "${(ratio * 100).toInt()}% OF ${budgetLabel(budgetMinutes).uppercase(Locale.US)}",
                         style = CaptionStyle.copy(letterSpacing = 1.2.sp),
                         color = if (over) colors.danger else colors.textMuted
@@ -545,7 +546,7 @@ fun WellbeingTile(
                 }
                 Spacer(Modifier.height(if (compact) 2.dp else 5.dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                    Text(
+                    KrnlText(
                         text = formatDuration(total),
                         style = TextStyle(
                             fontFamily = Sans,
@@ -559,7 +560,7 @@ fun WellbeingTile(
                     )
                     Spacer(Modifier.weight(1f))
                     if (delta != null) {
-                        Text(
+                        KrnlText(
                             text = delta,
                             style = MonoSmall,
                             color = colors.textMuted,
@@ -574,8 +575,7 @@ fun WellbeingTile(
                     val rawParts = topMs + (total - topMs.sum()).coerceAtLeast(0L)
                     val rawSum = rawParts.sum().coerceAtLeast(1L).toFloat()
                     val parts = rawParts.map { (it * (total / rawSum)).toLong() }
-                    val used = total
-                    val scale = maxOf(used, budgetMs, 1L).toFloat()
+                    val scale = maxOf(total, budgetMs, 1L).toFloat()
                     drawRect(colors.border, size = size)
                     val gap = 2.dp.toPx()
                     var x = 0f
@@ -586,7 +586,7 @@ fun WellbeingTile(
                         drawRect(c, topLeft = Offset(x, 0f), size = Size(minOf(w, size.width - x), size.height))
                         x += w + gap
                     }
-                    if (used > budgetMs && budgetMs > 0L) {
+                    if (total > budgetMs && budgetMs > 0L) {
                         val bx = size.width * (budgetMs / scale)
                         drawRect(colors.danger.copy(alpha = 0.45f), topLeft = Offset(bx, 0f), size = Size(size.width - bx, size.height))
                         drawRect(colors.danger, topLeft = Offset(bx - 1.dp.toPx(), 0f), size = Size(2.dp.toPx(), size.height))
@@ -599,7 +599,7 @@ fun WellbeingTile(
                             Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(7.dp).background(colors.accent.copy(alpha = alphas[i])))
                                 Spacer(Modifier.width(6.dp))
-                                Text(
+                                KrnlText(
                                     text = app.label,
                                     style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 11.5.sp),
                                     color = colors.textSecondary,
@@ -608,7 +608,7 @@ fun WellbeingTile(
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
                                 Spacer(Modifier.width(5.dp))
-                                Text(shortMinutes(app.durationMs), style = MonoSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
+                                KrnlText(shortMinutes(app.durationMs), style = MonoSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
                             }
                         }
                         repeat(3 - top.size) { Spacer(Modifier.weight(1f)) }
@@ -642,7 +642,7 @@ fun WellbeingTile(
                     Spacer(Modifier.height(3.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         listOf("00", "06", "12", "18", "24").forEach {
-                            Text(it, style = MonoSmall.copy(fontSize = 9.sp), color = colors.textMuted)
+                            KrnlText(it, style = MonoSmall.copy(fontSize = 9.sp), color = colors.textMuted)
                         }
                     }
                 }

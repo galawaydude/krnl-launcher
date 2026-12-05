@@ -1,21 +1,11 @@
 package com.krnl.launcher.ui.components
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -27,10 +17,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.krnl.launcher.data.model.AppEntry
-import com.krnl.launcher.ui.theme.LocalKrnlColors
+import com.krnl.launcher.ui.theme.KrnlText
+import com.krnl.launcher.ui.theme.KrnlType
 import java.util.Locale
 
 private enum class MinimalGlyph {
@@ -75,16 +66,16 @@ fun AppGlyph(
     displayName: String,
     color: Color,
     modifier: Modifier = Modifier,
-    size: androidx.compose.ui.unit.Dp = 24.dp
+    size: Dp = 24.dp
 ) {
     val glyph = resolveGlyph(app, displayName)
     if (glyph == MinimalGlyph.MONOGRAM) {
         Box(modifier = modifier.size(size), contentAlignment = Alignment.CenterStart) {
-            Text(
+            KrnlText(
                 text = monogram(displayName),
-                style = MaterialTheme.typography.titleMedium.copy(
+                style = KrnlType.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    fontFamily = MaterialTheme.typography.labelMedium.fontFamily
+                    fontFamily = KrnlType.labelMedium.fontFamily
                 ),
                 color = color
             )

@@ -26,11 +26,12 @@ class KrnlApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        appRepository = AppRepository(this)
         settingsRepository = SettingsRepository(this)
+        appRepository = AppRepository(this)
+        appRepository.start(settingsRepository.settings.value.pinnedKeys.toSet())
         telemetryRepository = TelemetryRepository(this)
-        mediaRepository = MediaRepository(this)
-        usageStatsRepository = UsageStatsRepository(this)
+        mediaRepository = MediaRepository(this, appRepository::cachedLabelForPackage, appRepository::cachePackageLabel)
+        usageStatsRepository = UsageStatsRepository(this, appRepository::cachedLabelForPackage, appRepository::cachePackageLabel)
     }
 
     override fun onTrimMemory(level: Int) {

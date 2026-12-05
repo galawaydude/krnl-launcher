@@ -2,18 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Required for Android Home Screen Launchers (Play Store Home App policy compliant) -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-    <!-- Optional tactile feedback for retro-futuristic keypress feel -->
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Request package uninstall when user long-presses -> Uninstall -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <!-- Optional Digital Wellbeing screen time & app-wise usage stats (user-granted in Settings) -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
-
-    <!-- Intentionally NO INTERNET permission: 100% offline, private, zero telemetry -->
 
     <application
         android:name=".KrnlApplication"
@@ -43,7 +37,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Enables live Now Playing Audio Deck via MediaSessionManager when opted in -->
         <service
             android:name=".media.KrnlMediaListenerService"
             android:exported="true"

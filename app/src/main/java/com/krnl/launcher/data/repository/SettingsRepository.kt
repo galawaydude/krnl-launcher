@@ -1,211 +1,147 @@
 package com.krnl.launcher.data.repository
 
 import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import com.krnl.launcher.data.model.AppEntry
+import android.content.SharedPreferences
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.data.model.KrnlThemeId
 import com.krnl.launcher.domain.PinSlots
 import com.krnl.launcher.domain.PlayerMode
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
-import java.io.IOException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.time.LocalDate
 
-private val Context.krnlDataStore: DataStore<Preferences> by preferencesDataStore(name = "krnl_settings")
+class SettingsRepository(context: Context) {
 
-class SettingsRepository(private val context: Context) {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("krnl_settings", Context.MODE_PRIVATE)
 
-    private object Keys {
-        val THEME_ID = stringPreferencesKey("theme_id")
-        val PINNED_LIST = stringPreferencesKey("pinned_list")
-        val HAS_INIT_DEFAULTS = booleanPreferencesKey("has_init_defaults_v3")
-        val HIDDEN_SET = stringSetPreferencesKey("hidden_set")
-        val GUARDED_SET = stringSetPreferencesKey("guarded_set")
-        val DAILY_BUDGET_MIN = intPreferencesKey("daily_budget_min")
-        val PLAYER_MODE = stringPreferencesKey("player_mode")
-        val LAST_MEDIA_TITLE = stringPreferencesKey("last_media_title")
-        val LAST_MEDIA_ARTIST = stringPreferencesKey("last_media_artist")
-        val LAST_MEDIA_PKG = stringPreferencesKey("last_media_pkg")
-        val LAST_MEDIA_AT = longPreferencesKey("last_media_at")
-        val ALIASES_RAW = stringPreferencesKey("aliases_raw")
-        val HAPTICS = booleanPreferencesKey("haptics")
-        val AUTO_LAUNCH_SINGLE = booleanPreferencesKey("auto_launch_single")
-        val SHOW_NET_SPEED = booleanPreferencesKey("show_net_speed")
-        val GUARD_DELAY_SEC = intPreferencesKey("guard_delay_sec")
-        val SCRATCHPAD = stringPreferencesKey("scratchpad")
-        val RESISTED_TODAY = intPreferencesKey("resisted_today")
-        val GUARDED_OPENED_TODAY = intPreferencesKey("guarded_opened_today")
-        val STATS_DATE = stringPreferencesKey("stats_date")
-    }
+    private val _settings = MutableStateFlow(readSettings())
+    val settings: StateFlow<KrnlSettings> = _settings.asStateFlow()
 
-    val settings: Flow<KrnlSettings> = context.krnlDataStore.data
-        .catch { ex ->
-            if (ex is IOException) emit(emptyPreferences()) else throw ex
-        }
-        .map { prefs ->
-            val today = LocalDate.now().toString()
-            val savedDate = prefs[Keys.STATS_DATE] ?: ""
-            val sameDay = savedDate == today
-
-            KrnlSettings(
-                themeId = prefs[Keys.THEME_ID]?.let { KrnlThemeId.fromCliName(it) } ?: KrnlThemeId.TOKYO_NIGHT,
-                pinnedKeys = decodePins(prefs[Keys.PINNED_LIST]),
-                hasInitializedDefaults = prefs[Keys.HAS_INIT_DEFAULTS] ?: false,
-                hiddenKeys = prefs[Keys.HIDDEN_SET] ?: emptySet(),
-                guardedKeys = prefs[Keys.GUARDED_SET] ?: emptySet(),
-                aliases = decodeMap(prefs[Keys.ALIASES_RAW]),
-                hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
-                autoLaunchSingleMatch = prefs[Keys.AUTO_LAUNCH_SINGLE] ?: true,
-                showNetworkSpeed = prefs[Keys.SHOW_NET_SPEED] ?: true,
-                guardDelaySeconds = (prefs[Keys.GUARD_DELAY_SEC] ?: 5).coerceIn(3, 15),
-                dailyBudgetMinutes = (prefs[Keys.DAILY_BUDGET_MIN] ?: 180).coerceIn(30, 720),
-                playerMode = PlayerMode.from(prefs[Keys.PLAYER_MODE]),
-                lastMediaTitle = prefs[Keys.LAST_MEDIA_TITLE] ?: "",
-                lastMediaArtist = prefs[Keys.LAST_MEDIA_ARTIST] ?: "",
-                lastMediaPackage = prefs[Keys.LAST_MEDIA_PKG] ?: "",
-                lastMediaAtMs = prefs[Keys.LAST_MEDIA_AT] ?: 0L,
-                scratchpad = prefs[Keys.SCRATCHPAD] ?: "",
-                resistedToday = if (sameDay) (prefs[Keys.RESISTED_TODAY] ?: 0) else 0,
-                guardedOpenedToday = if (sameDay) (prefs[Keys.GUARDED_OPENED_TODAY] ?: 0) else 0,
-                statsDate = today
-            )
-        }
-
-    suspend fun initializeDefaultPinsIfNeeded(defaults: List<String?>) {
-        context.krnlDataStore.edit { prefs ->
-            if (prefs[Keys.HAS_INIT_DEFAULTS] == true) return@edit
-            val slots = PinSlots.normalize(defaults.map { it ?: PinSlots.EMPTY }, KrnlSettings.MAX_PINS)
-            prefs[Keys.PINNED_LIST] = encodePins(slots)
-            prefs[Keys.HAS_INIT_DEFAULTS] = true
-        }
-    }
-
-    suspend fun setTheme(themeId: KrnlThemeId) {
-        context.krnlDataStore.edit { it[Keys.THEME_ID] = themeId.cliName }
-    }
-
-    suspend fun pin(appKey: String, isInstalled: (String) -> Boolean): Boolean {
-        var ok = false
-        context.krnlDataStore.edit { prefs ->
-            val updated = PinSlots.add(decodePins(prefs[Keys.PINNED_LIST]), appKey, isInstalled, KrnlSettings.MAX_PINS)
-            if (updated != null) {
-                prefs[Keys.PINNED_LIST] = encodePins(updated)
-                prefs[Keys.HAS_INIT_DEFAULTS] = true
-                ok = true
-            }
-        }
-        return ok
-    }
-
-    suspend fun setSlot(index: Int, appKey: String) {
-        context.krnlDataStore.edit { prefs ->
-            prefs[Keys.PINNED_LIST] = encodePins(PinSlots.set(decodePins(prefs[Keys.PINNED_LIST]), index, appKey, KrnlSettings.MAX_PINS))
-            prefs[Keys.HAS_INIT_DEFAULTS] = true
-        }
-    }
-
-    suspend fun unpin(appKey: String) {
-        context.krnlDataStore.edit { prefs ->
-            prefs[Keys.PINNED_LIST] = encodePins(PinSlots.remove(decodePins(prefs[Keys.PINNED_LIST]), appKey, KrnlSettings.MAX_PINS))
-            prefs[Keys.HAS_INIT_DEFAULTS] = true
-        }
-    }
-
-    suspend fun movePin(appKey: String, delta: Int) {
-        context.krnlDataStore.edit { prefs ->
-            prefs[Keys.PINNED_LIST] = encodePins(PinSlots.move(decodePins(prefs[Keys.PINNED_LIST]), appKey, delta, KrnlSettings.MAX_PINS))
-        }
-    }
-
-    suspend fun toggleHidden(appKey: String) {
-        context.krnlDataStore.edit { prefs ->
-            val current = (prefs[Keys.HIDDEN_SET] ?: emptySet()).toMutableSet()
-            if (!current.add(appKey)) {
-                current.remove(appKey)
-            } else {
-                prefs[Keys.PINNED_LIST] = encodePins(PinSlots.remove(decodePins(prefs[Keys.PINNED_LIST]), appKey, KrnlSettings.MAX_PINS))
-            }
-            prefs[Keys.HIDDEN_SET] = current
-        }
-    }
-
-    suspend fun toggleGuarded(appKey: String) {
-        context.krnlDataStore.edit { prefs ->
-            val current = (prefs[Keys.GUARDED_SET] ?: emptySet()).toMutableSet()
-            if (!current.add(appKey)) current.remove(appKey)
-            prefs[Keys.GUARDED_SET] = current
-        }
-    }
-
-    suspend fun setAlias(appKey: String, alias: String) {
-        context.krnlDataStore.edit { prefs ->
-            val current = decodeMap(prefs[Keys.ALIASES_RAW]).toMutableMap()
-            val clean = alias.trim().replace("\n", " ").replace("|", "").replace("=", "")
-            if (clean.isEmpty()) current.remove(appKey) else current[appKey] = clean
-            prefs[Keys.ALIASES_RAW] = encodeMap(current)
-        }
-    }
-
-    suspend fun setDailyBudgetMinutes(minutes: Int) {
-        context.krnlDataStore.edit { it[Keys.DAILY_BUDGET_MIN] = minutes.coerceIn(30, 720) }
-    }
-
-    suspend fun setPlayerMode(mode: PlayerMode) {
-        context.krnlDataStore.edit { it[Keys.PLAYER_MODE] = mode.name }
-    }
-
-    suspend fun recordMedia(title: String, artist: String, packageName: String, atMs: Long) {
-        context.krnlDataStore.edit { prefs ->
-            prefs[Keys.LAST_MEDIA_TITLE] = title.take(200)
-            prefs[Keys.LAST_MEDIA_ARTIST] = artist.take(200)
-            prefs[Keys.LAST_MEDIA_PKG] = packageName
-            prefs[Keys.LAST_MEDIA_AT] = atMs
-        }
-    }
-
-    suspend fun setHaptics(enabled: Boolean) {
-        context.krnlDataStore.edit { it[Keys.HAPTICS] = enabled }
-    }
-
-    suspend fun setAutoLaunchSingleMatch(enabled: Boolean) {
-        context.krnlDataStore.edit { it[Keys.AUTO_LAUNCH_SINGLE] = enabled }
-    }
-
-    suspend fun setShowNetworkSpeed(enabled: Boolean) {
-        context.krnlDataStore.edit { it[Keys.SHOW_NET_SPEED] = enabled }
-    }
-
-    suspend fun setGuardDelaySeconds(seconds: Int) {
-        context.krnlDataStore.edit { it[Keys.GUARD_DELAY_SEC] = seconds.coerceIn(3, 15) }
-    }
-
-    suspend fun updateScratchpad(text: String) {
-        context.krnlDataStore.edit { it[Keys.SCRATCHPAD] = text.take(4000) }
-    }
-
-    suspend fun recordGuardedResisted() = incrementDailyStat(Keys.RESISTED_TODAY)
-    suspend fun recordGuardedOpened() = incrementDailyStat(Keys.GUARDED_OPENED_TODAY)
-
-    private suspend fun incrementDailyStat(key: Preferences.Key<Int>) {
+    @Synchronized
+    private fun readSettings(): KrnlSettings {
         val today = LocalDate.now().toString()
-        context.krnlDataStore.edit { prefs ->
-            if (prefs[Keys.STATS_DATE] != today) {
-                prefs[Keys.STATS_DATE] = today
-                prefs[Keys.RESISTED_TODAY] = 0
-                prefs[Keys.GUARDED_OPENED_TODAY] = 0
-            }
-            prefs[key] = (prefs[key] ?: 0) + 1
+        val sameDay = prefs.getString(KEY_STATS_DATE, "") == today
+        return KrnlSettings(
+            themeId = prefs.getString(KEY_THEME_ID, null)?.let { KrnlThemeId.fromCliName(it) } ?: KrnlThemeId.TOKYO_NIGHT,
+            pinnedKeys = decodePins(prefs.getString(KEY_PINNED_LIST, null)),
+            hasInitializedDefaults = prefs.getBoolean(KEY_HAS_INIT_DEFAULTS, false),
+            hiddenKeys = prefs.getStringSet(KEY_HIDDEN_SET, null)?.toSet() ?: emptySet(),
+            guardedKeys = prefs.getStringSet(KEY_GUARDED_SET, null)?.toSet() ?: emptySet(),
+            aliases = decodeMap(prefs.getString(KEY_ALIASES_RAW, null)),
+            hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
+            autoLaunchSingleMatch = prefs.getBoolean(KEY_AUTO_LAUNCH_SINGLE, true),
+            showNetworkSpeed = prefs.getBoolean(KEY_SHOW_NET_SPEED, true),
+            guardDelaySeconds = prefs.getInt(KEY_GUARD_DELAY_SEC, 5).coerceIn(3, 15),
+            dailyBudgetMinutes = prefs.getInt(KEY_DAILY_BUDGET_MIN, 180).coerceIn(30, 720),
+            playerMode = PlayerMode.from(prefs.getString(KEY_PLAYER_MODE, null)),
+            lastMediaTitle = prefs.getString(KEY_LAST_MEDIA_TITLE, "") ?: "",
+            lastMediaArtist = prefs.getString(KEY_LAST_MEDIA_ARTIST, "") ?: "",
+            lastMediaPackage = prefs.getString(KEY_LAST_MEDIA_PKG, "") ?: "",
+            lastMediaAtMs = prefs.getLong(KEY_LAST_MEDIA_AT, 0L),
+            scratchpad = prefs.getString(KEY_SCRATCHPAD, "") ?: "",
+            resistedToday = if (sameDay) prefs.getInt(KEY_RESISTED_TODAY, 0) else 0,
+            guardedOpenedToday = if (sameDay) prefs.getInt(KEY_GUARDED_OPENED_TODAY, 0) else 0,
+            statsDate = today
+        )
+    }
+
+    private fun edit(block: (SharedPreferences.Editor, KrnlSettings) -> Unit) = synchronized(this) {
+        val current = _settings.value
+        val editor = prefs.edit()
+        block(editor, current)
+        editor.apply()
+        _settings.value = readSettings()
+    }
+
+    fun initializeDefaultPinsIfNeeded(defaults: List<String?>) {
+        edit { editor, current ->
+            if (current.hasInitializedDefaults) return@edit
+            val slots = PinSlots.normalize(defaults.map { it ?: PinSlots.EMPTY }, KrnlSettings.MAX_PINS)
+            editor.putString(KEY_PINNED_LIST, encodePins(slots))
+            editor.putBoolean(KEY_HAS_INIT_DEFAULTS, true)
+        }
+    }
+
+    fun setTheme(themeId: KrnlThemeId) = edit { e, _ -> e.putString(KEY_THEME_ID, themeId.cliName) }
+
+    @Synchronized
+    fun pin(appKey: String, isInstalled: (String) -> Boolean): Boolean {
+        val current = _settings.value
+        val updated = PinSlots.add(current.pinnedKeys, appKey, isInstalled, KrnlSettings.MAX_PINS) ?: return false
+        prefs.edit()
+            .putString(KEY_PINNED_LIST, encodePins(updated))
+            .putBoolean(KEY_HAS_INIT_DEFAULTS, true)
+            .apply()
+        _settings.value = readSettings()
+        return true
+    }
+
+    fun setSlot(index: Int, appKey: String) = edit { e, c ->
+        e.putString(KEY_PINNED_LIST, encodePins(PinSlots.set(c.pinnedKeys, index, appKey, KrnlSettings.MAX_PINS)))
+        e.putBoolean(KEY_HAS_INIT_DEFAULTS, true)
+    }
+
+    fun unpin(appKey: String) = edit { e, c ->
+        e.putString(KEY_PINNED_LIST, encodePins(PinSlots.remove(c.pinnedKeys, appKey, KrnlSettings.MAX_PINS)))
+        e.putBoolean(KEY_HAS_INIT_DEFAULTS, true)
+    }
+
+    fun movePin(appKey: String, delta: Int) = edit { e, c ->
+        e.putString(KEY_PINNED_LIST, encodePins(PinSlots.move(c.pinnedKeys, appKey, delta, KrnlSettings.MAX_PINS)))
+    }
+
+    fun toggleHidden(appKey: String) = edit { e, c ->
+        val next = c.hiddenKeys.toMutableSet()
+        if (!next.add(appKey)) {
+            next.remove(appKey)
+        } else {
+            e.putString(KEY_PINNED_LIST, encodePins(PinSlots.remove(c.pinnedKeys, appKey, KrnlSettings.MAX_PINS)))
+        }
+        e.putStringSet(KEY_HIDDEN_SET, next)
+    }
+
+    fun toggleGuarded(appKey: String) = edit { e, c ->
+        val next = c.guardedKeys.toMutableSet()
+        if (!next.add(appKey)) next.remove(appKey)
+        e.putStringSet(KEY_GUARDED_SET, next)
+    }
+
+    fun setAlias(appKey: String, alias: String) = edit { e, c ->
+        val next = c.aliases.toMutableMap()
+        val clean = alias.trim().replace("\n", " ").replace("|", "").replace("=", "")
+        if (clean.isEmpty()) next.remove(appKey) else next[appKey] = clean
+        e.putString(KEY_ALIASES_RAW, encodeMap(next))
+    }
+
+    fun setDailyBudgetMinutes(minutes: Int) = edit { e, _ -> e.putInt(KEY_DAILY_BUDGET_MIN, minutes.coerceIn(30, 720)) }
+    fun setPlayerMode(mode: PlayerMode) = edit { e, _ -> e.putString(KEY_PLAYER_MODE, mode.name) }
+    fun setHaptics(enabled: Boolean) = edit { e, _ -> e.putBoolean(KEY_HAPTICS, enabled) }
+    fun setAutoLaunchSingleMatch(enabled: Boolean) = edit { e, _ -> e.putBoolean(KEY_AUTO_LAUNCH_SINGLE, enabled) }
+    fun setShowNetworkSpeed(enabled: Boolean) = edit { e, _ -> e.putBoolean(KEY_SHOW_NET_SPEED, enabled) }
+    fun setGuardDelaySeconds(seconds: Int) = edit { e, _ -> e.putInt(KEY_GUARD_DELAY_SEC, seconds.coerceIn(3, 15)) }
+    fun updateScratchpad(text: String) = edit { e, _ -> e.putString(KEY_SCRATCHPAD, text.take(4000)) }
+
+    fun recordMedia(title: String, artist: String, packageName: String, atMs: Long) = edit { e, _ ->
+        e.putString(KEY_LAST_MEDIA_TITLE, title.take(200))
+        e.putString(KEY_LAST_MEDIA_ARTIST, artist.take(200))
+        e.putString(KEY_LAST_MEDIA_PKG, packageName)
+        e.putLong(KEY_LAST_MEDIA_AT, atMs)
+    }
+
+    fun recordGuardedResisted() = incrementDailyStat(KEY_RESISTED_TODAY)
+    fun recordGuardedOpened() = incrementDailyStat(KEY_GUARDED_OPENED_TODAY)
+
+    private fun incrementDailyStat(key: String) = edit { e, _ ->
+        val today = LocalDate.now().toString()
+        if (prefs.getString(KEY_STATS_DATE, "") != today) {
+            e.putString(KEY_STATS_DATE, today)
+            e.putInt(KEY_RESISTED_TODAY, 0)
+            e.putInt(KEY_GUARDED_OPENED_TODAY, 0)
+            e.putInt(key, 1)
+        } else {
+            e.putInt(key, prefs.getInt(key, 0) + 1)
         }
     }
 
@@ -228,5 +164,28 @@ class SettingsRepository(private val context: Context) {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val KEY_THEME_ID = "theme_id"
+        const val KEY_PINNED_LIST = "pinned_list"
+        const val KEY_HAS_INIT_DEFAULTS = "has_init_defaults_v3"
+        const val KEY_HIDDEN_SET = "hidden_set"
+        const val KEY_GUARDED_SET = "guarded_set"
+        const val KEY_DAILY_BUDGET_MIN = "daily_budget_min"
+        const val KEY_PLAYER_MODE = "player_mode"
+        const val KEY_LAST_MEDIA_TITLE = "last_media_title"
+        const val KEY_LAST_MEDIA_ARTIST = "last_media_artist"
+        const val KEY_LAST_MEDIA_PKG = "last_media_pkg"
+        const val KEY_LAST_MEDIA_AT = "last_media_at"
+        const val KEY_ALIASES_RAW = "aliases_raw"
+        const val KEY_HAPTICS = "haptics"
+        const val KEY_AUTO_LAUNCH_SINGLE = "auto_launch_single"
+        const val KEY_SHOW_NET_SPEED = "show_net_speed"
+        const val KEY_GUARD_DELAY_SEC = "guard_delay_sec"
+        const val KEY_SCRATCHPAD = "scratchpad"
+        const val KEY_RESISTED_TODAY = "resisted_today"
+        const val KEY_GUARDED_OPENED_TODAY = "guarded_opened_today"
+        const val KEY_STATS_DATE = "stats_date"
     }
 }

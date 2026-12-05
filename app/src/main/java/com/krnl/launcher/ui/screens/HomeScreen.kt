@@ -11,18 +11,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -38,10 +38,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.domain.StageState
 import com.krnl.launcher.ui.LauncherUiState
+import com.krnl.launcher.ui.NetSpeedState
 import com.krnl.launcher.ui.components.DateTile
 import com.krnl.launcher.ui.components.DeckMode
 import com.krnl.launcher.ui.components.NetTile
@@ -53,6 +55,7 @@ import com.krnl.launcher.ui.components.WellbeingTile
 import com.krnl.launcher.ui.components.spanWidth
 import com.krnl.launcher.util.Haptics
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -64,6 +67,7 @@ private val RailH = 52.dp
 @Composable
 fun HomeScreen(
     state: LauncherUiState,
+    netSpeedFlow: StateFlow<NetSpeedState>,
     onLaunchApp: (AppEntry) -> Unit,
     onLongPressApp: (AppEntry) -> Unit,
     onOpenDrawer: () -> Unit,
@@ -86,7 +90,8 @@ fun HomeScreen(
     val aliases = state.settings.aliases
 
     var today by remember { mutableStateOf(LocalDate.now()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isVisible) {
+        if (!isVisible) return@LaunchedEffect
         while (true) {
             today = LocalDate.now()
             delay(60_000L)
@@ -132,149 +137,151 @@ fun HomeScreen(
     }
 
     CompositionLocalProvider(LocalDensity provides cappedDensity) {
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .pointerInput(Unit) {
-                var totalDrag = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { totalDrag = 0f },
-                    onVerticalDrag = { _, dragAmount -> totalDrag += dragAmount },
-                    onDragEnd = {
-                        if (totalDrag < -80f) {
-                            Haptics.tick(context, haptics)
-                            onOpenDrawer()
+        BoxWithConstraints(
+            modifier = modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .pointerInput(Unit) {
+                    var totalDrag = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onVerticalDrag = { _, dragAmount -> totalDrag += dragAmount },
+                        onDragEnd = {
+                            if (totalDrag < -80f) {
+                                Haptics.tick(context, haptics)
+                                onOpenDrawer()
+                            }
                         }
-                    }
-                )
-            },
-        contentAlignment = Alignment.TopCenter
-    ) {
-        val w = minOf(maxWidth, MAX_CONTENT_WIDTH) - Gap * 2
-        val layout = HomeLayout.solve(width = w, height = maxHeight - Gap * 2)
-        val colW = layout.colW
-        val stageW = spanWidth(colW, Gap, 4)
-        val stageH = layout.stageH
-        val wellH = layout.wellH
-        val appRowH = layout.appRowH
-        val scroll = rememberScrollState()
-
-        Column(
-            modifier = Modifier
-                .width(w + Gap * 2)
-                .then(if (layout.scrolls) Modifier.verticalScroll(scroll) else Modifier)
-                .padding(Gap),
-            verticalArrangement = Arrangement.spacedBy(Gap)
-        ) {
-            Row(modifier = Modifier.height(StatusH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
-                if (state.settings.showNetworkSpeed) {
-                    DateTile(dow, md, onClick = onTapDate, modifier = Modifier.width(spanWidth(colW, Gap, 3)).fillMaxHeight())
-                    NetTile(
-                        down = state.telemetry.compactDown,
-                        up = state.telemetry.compactUp,
-                        modifier = Modifier.weight(1f).fillMaxHeight()
                     )
-                } else {
-                    DateTile(dow, md, onClick = onTapDate, modifier = Modifier.fillMaxSize())
-                }
-            }
+                },
+            contentAlignment = Alignment.TopCenter
+        ) {
+            val w = (minOf(maxWidth, MAX_CONTENT_WIDTH) - Gap * 2).coerceAtLeast(120.dp)
+            val layout = HomeLayout.solve(width = w, height = (maxHeight - Gap * 2).coerceAtLeast(120.dp))
+            val colW = layout.colW
+            val stageW = spanWidth(colW, Gap, 4)
+            val stageH = layout.stageH
+            val wellH = layout.wellH
+            val appRowH = layout.appRowH
+            val scroll = rememberScrollState()
 
-            Row(modifier = Modifier.height(stageH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
-                AnimatedContent(
-                    targetState = state.stage == StageState.APPS,
-                    transitionSpec = {
-                        (fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 8 }) togetherWith fadeOut(tween(180))
-                    },
-                    modifier = Modifier.size(stageW, stageH),
-                    label = "stage"
-                ) { showApps ->
-                    if (showApps) {
-                        val cellW = (stageW - Gap) / 2
-                        val cellH = (stageH - Gap) / 2
-                        Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
-                            for (row in 0 until 2) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(Gap)) {
-                                    for (col in 0 until 2) {
-                                        Pin(KrnlSettings.PRIMARY_PINS + row * 2 + col, false, Modifier.size(cellW, cellH))
+            Column(
+                modifier = Modifier
+                    .width(w + Gap * 2)
+                    .then(if (layout.scrolls) Modifier.verticalScroll(scroll) else Modifier)
+                    .padding(Gap),
+                verticalArrangement = Arrangement.spacedBy(Gap)
+            ) {
+                Row(modifier = Modifier.height(StatusH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                    if (state.settings.showNetworkSpeed) {
+                        DateTile(dow, md, onClick = onTapDate, modifier = Modifier.width(spanWidth(colW, Gap, 3)).fillMaxHeight())
+                        LiveNetTile(netSpeedFlow, Modifier.weight(1f).fillMaxHeight())
+                    } else {
+                        DateTile(dow, md, onClick = onTapDate, modifier = Modifier.fillMaxSize())
+                    }
+                }
+
+                Row(modifier = Modifier.height(stageH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                    AnimatedContent(
+                        targetState = state.stage == StageState.APPS,
+                        transitionSpec = {
+                            (fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 8 }) togetherWith fadeOut(tween(180))
+                        },
+                        modifier = Modifier.size(stageW, stageH),
+                        label = "stage"
+                    ) { showApps ->
+                        if (showApps) {
+                            val cellW = (stageW - Gap) / 2
+                            val cellH = (stageH - Gap) / 2
+                            Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
+                                for (row in 0 until 2) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                                        for (col in 0 until 2) {
+                                            Pin(KrnlSettings.PRIMARY_PINS + row * 2 + col, false, Modifier.size(cellW, cellH))
+                                        }
                                     }
                                 }
                             }
+                        } else {
+                            val media = state.media
+                            val mode = when {
+                                state.stage == StageState.PLAYING -> DeckMode.PLAYING
+                                media.hasActiveSession -> DeckMode.PAUSED_SESSION
+                                !media.hasPermission && state.settings.lastMediaAtMs == 0L -> DeckMode.NEEDS_ACCESS
+                                else -> DeckMode.PAUSED_MEMORY
+                            }
+                            VinylTile(
+                                mode = mode,
+                                title = state.nowPlayingTitle,
+                                artist = state.nowPlayingArtist,
+                                onOpenPlayer = {
+                                    Haptics.tick(context, haptics)
+                                    if (mode == DeckMode.NEEDS_ACCESS) onGrantNotificationAccess() else onMediaOpenPlayer()
+                                },
+                                onPrev = {
+                                    Haptics.tick(context, haptics)
+                                    onMediaPrev()
+                                },
+                                onCenter = {
+                                    Haptics.click(context, haptics)
+                                    if (mode == DeckMode.NEEDS_ACCESS) onGrantNotificationAccess() else onMediaPlayPause()
+                                },
+                                onNext = {
+                                    Haptics.tick(context, haptics)
+                                    onMediaNext()
+                                },
+                                animate = isVisible,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
-                    } else {
-                        val media = state.media
-                        val mode = when {
-                            state.stage == StageState.PLAYING -> DeckMode.PLAYING
-                            media.hasActiveSession -> DeckMode.PAUSED_SESSION
-                            !media.hasPermission && state.settings.lastMediaAtMs == 0L -> DeckMode.NEEDS_ACCESS
-                            else -> DeckMode.PAUSED_MEMORY
-                        }
-                        VinylTile(
-                            mode = mode,
-                            title = state.nowPlayingTitle,
-                            artist = state.nowPlayingArtist,
-                            onOpenPlayer = {
-                                Haptics.tick(context, haptics)
-                                if (mode == DeckMode.NEEDS_ACCESS) onGrantNotificationAccess() else onMediaOpenPlayer()
-                            },
-                            onPrev = {
-                                Haptics.tick(context, haptics)
-                                onMediaPrev()
-                            },
-                            onCenter = {
-                                Haptics.click(context, haptics)
-                                if (mode == DeckMode.NEEDS_ACCESS) onGrantNotificationAccess() else onMediaPlayPause()
-                            },
-                            onNext = {
-                                Haptics.tick(context, haptics)
-                                onMediaNext()
-                            },
-                            animate = isVisible,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Gap)) {
+                        Pin(0, false, Modifier.weight(1f).fillMaxWidth())
+                        Pin(1, true, Modifier.weight(1f).fillMaxWidth())
                     }
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Gap)) {
-                    Pin(0, false, Modifier.weight(1f).fillMaxWidth())
-                    Pin(1, true, Modifier.weight(1f).fillMaxWidth())
-                }
-            }
 
-            WellbeingTile(
-                wellbeing = state.wellbeing,
-                budgetMinutes = state.settings.dailyBudgetMinutes,
-                onOpen = {
-                    Haptics.tick(context, haptics)
-                    onOpenWellbeingDeck()
-                },
-                onGrant = onGrantUsageAccess,
-                modifier = Modifier.fillMaxWidth().height(wellH)
-            )
+                WellbeingTile(
+                    wellbeing = state.wellbeing,
+                    budgetMinutes = state.settings.dailyBudgetMinutes,
+                    onOpen = {
+                        Haptics.tick(context, haptics)
+                        onOpenWellbeingDeck()
+                    },
+                    onGrant = onGrantUsageAccess,
+                    modifier = Modifier.fillMaxWidth().height(wellH)
+                )
 
-            val two = spanWidth(colW, Gap, 2)
-            for (row in 0 until 2) {
-                Row(modifier = Modifier.height(appRowH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
-                    val base = 2 + row * 3
-                    Pin(base, false, Modifier.width(two).fillMaxHeight())
-                    Pin(base + 1, false, Modifier.width(two).fillMaxHeight())
-                    Pin(base + 2, false, Modifier.weight(1f).fillMaxHeight())
+                val two = spanWidth(colW, Gap, 2)
+                for (row in 0 until 2) {
+                    Row(modifier = Modifier.height(appRowH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                        val base = 2 + row * 3
+                        Pin(base, false, Modifier.width(two).fillMaxHeight())
+                        Pin(base + 1, false, Modifier.width(two).fillMaxHeight())
+                        Pin(base + 2, false, Modifier.weight(1f).fillMaxHeight())
+                    }
                 }
-            }
 
-            Row(modifier = Modifier.height(RailH).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gap)) {
-                SearchTile(modifier = Modifier.width(spanWidth(colW, Gap, 3)).fillMaxHeight()) {
-                    Haptics.tick(context, haptics)
-                    onOpenSearch()
-                }
-                RailTile("APPS →", accent = true, modifier = Modifier.width(two).fillMaxHeight(), onClick = openDrawer)
-                RailTile("CFG", accent = false, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    Haptics.tick(context, haptics)
-                    onOpenSettings()
+                Row(modifier = Modifier.height(RailH).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                    SearchTile(modifier = Modifier.width(spanWidth(colW, Gap, 3)).fillMaxHeight()) {
+                        Haptics.tick(context, haptics)
+                        onOpenSearch()
+                    }
+                    RailTile("APPS →", accent = true, modifier = Modifier.width(two).fillMaxHeight(), onClick = openDrawer)
+                    RailTile("CFG", accent = false, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        Haptics.tick(context, haptics)
+                        onOpenSettings()
+                    }
                 }
             }
         }
     }
-    }
+}
+
+@Composable
+private fun LiveNetTile(netSpeedFlow: StateFlow<NetSpeedState>, modifier: Modifier) {
+    val speed by netSpeedFlow.collectAsStateWithLifecycle()
+    NetTile(down = speed.down, up = speed.up, modifier = modifier)
 }
 
 private const val MAX_FONT_SCALE = 1.3f
@@ -294,7 +301,7 @@ internal data class HomeLayout(
         private val MaxWell = 248.dp
 
         fun solve(width: Dp, height: Dp): HomeLayout {
-            val colW = (width - Gap * 5) / 6
+            val colW = ((width - Gap * 5) / 6).coerceAtLeast(1.dp)
             val stageW = spanWidth(colW, Gap, 4)
             val flexible = height - StatusH - RailH - Gap * 5
             val minNeeded = MinStage + MinWell + MinAppRow * 2

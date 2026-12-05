@@ -27,7 +27,11 @@ data class MediaPlaybackInfo(
     val packageName: String = ""
 )
 
-class MediaRepository(private val context: Context) {
+class MediaRepository(
+    private val context: Context,
+    private val labelLookup: (String) -> String? = { null },
+    private val labelStore: (String, String) -> Unit = { _, _ -> }
+) {
 
     private val mediaSessionManager =
         context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
@@ -89,7 +93,7 @@ class MediaRepository(private val context: Context) {
 
     @Synchronized
     private fun watchControllers(controllers: List<MediaController>) {
-        val tokens = controllers.map { it.sessionToken }.toSet()
+        val tokens = controllers.mapTo(HashSet()) { it.sessionToken }
         watched.keys.filter { it !in tokens }.forEach { token ->
             watched.remove(token)?.let { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
         }
@@ -135,9 +139,9 @@ class MediaRepository(private val context: Context) {
 
     private fun appLabel(pkg: String): String = synchronized(labelCache) {
         labelCache.getOrPut(pkg) {
-            runCatching {
+            labelLookup(pkg) ?: runCatching {
                 val pm = context.packageManager
-                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString().also { labelStore(pkg, it) }
             }.getOrDefault("")
         }
     }

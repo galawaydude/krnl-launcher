@@ -1,0 +1,13 @@
+HSPLcom/krnl/launcher/KrnlApplication;->**(**)**
+HSPLcom/krnl/launcher/MainActivity;->**(**)**
+HSPLcom/krnl/launcher/ui/LauncherViewModel;->**(**)**
+HSPLcom/krnl/launcher/ui/screens/HomeScreenKt;->**(**)**
+HSPLcom/krnl/launcher/ui/components/HomeTilesKt;->**(**)**
+HSPLcom/krnl/launcher/ui/components/MinimalAppIconKt;->**(**)**
+HSPLcom/krnl/launcher/ui/theme/KrnlThemeKt;->**(**)**
+HSPLcom/krnl/launcher/data/repository/AppRepository;->**(**)**
+HSPLcom/krnl/launcher/data/repository/SettingsRepository;->**(**)**
+HSPLcom/krnl/launcher/data/repository/UsageStatsRepository;->**(**)**
+HSPLcom/krnl/launcher/data/repository/TelemetryRepository;->**(**)**
+HSPLcom/krnl/launcher/media/MediaRepository;->**(**)**
+HSPLcom/krnl/launcher/domain/HomeLogicKt;->**(**)**

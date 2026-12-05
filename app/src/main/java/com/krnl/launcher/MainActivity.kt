@@ -1,7 +1,7 @@
 package com.krnl.launcher
 
-import android.graphics.Color
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -46,7 +44,9 @@ import com.krnl.launcher.ui.screens.AppDrawerScreen
 import com.krnl.launcher.ui.screens.HomeScreen
 import com.krnl.launcher.ui.screens.SettingsOverlay
 import com.krnl.launcher.ui.screens.SystemDeckScreen
+import com.krnl.launcher.ui.theme.KrnlText
 import com.krnl.launcher.ui.theme.KrnlTheme
+import com.krnl.launcher.ui.theme.KrnlType
 import com.krnl.launcher.ui.theme.LocalKrnlColors
 import com.krnl.launcher.ui.theme.paletteFor
 import kotlinx.coroutines.delay
@@ -102,6 +102,7 @@ private fun KrnlLauncherRoot(
     scratchpad: String
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val drawer by viewModel.drawerState.collectAsStateWithLifecycle()
     val colors = LocalKrnlColors.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -113,14 +114,22 @@ private fun KrnlLauncherRoot(
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var isResumed by remember { mutableStateOf(true) }
 
+    LaunchedEffect(showDrawer) {
+        viewModel.setDrawerOpen(showDrawer)
+    }
+
+    LaunchedEffect(showWellbeingDeck) {
+        if (showWellbeingDeck) viewModel.refreshTelemetry(includeSystemStats = true)
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     isResumed = true
-                    viewModel.refreshTelemetry()
+                    viewModel.refreshTelemetry(includeSystemStats = showWellbeingDeck)
                 }
-                Lifecycle.Event.ON_PAUSE -> {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     isResumed = false
                 }
                 else -> Unit
@@ -130,19 +139,22 @@ private fun KrnlLauncherRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(isResumed, state.settings.showNetworkSpeed) {
-        if (isResumed && state.settings.showNetworkSpeed) {
-            while (isResumed) {
+    val homeActive = isResumed && !showDrawer && !showSettings && !showWellbeingDeck
+
+    LaunchedEffect(homeActive, state.settings.showNetworkSpeed) {
+        if (homeActive && state.settings.showNetworkSpeed) {
+            while (true) {
                 delay(2_000L)
                 viewModel.refreshNetworkSpeed()
             }
         }
     }
 
-    LaunchedEffect(isResumed) {
-        while (isResumed) {
+    LaunchedEffect(isResumed, showWellbeingDeck) {
+        if (!isResumed) return@LaunchedEffect
+        while (true) {
             delay(60_000L)
-            viewModel.refreshTelemetry()
+            viewModel.refreshTelemetry(includeSystemStats = showWellbeingDeck)
         }
     }
 
@@ -187,7 +199,7 @@ private fun KrnlLauncherRoot(
             showSettings -> showSettings = false
             state.pendingGuardedApp != null -> viewModel.resistGuardedLaunch()
             state.selectedActionApp != null -> viewModel.dismissAppActions()
-            state.query.isNotEmpty() -> viewModel.clearQuery()
+            drawer.query.isNotEmpty() -> viewModel.clearQuery()
             showDrawer -> {
                 pickSlot = null
                 showDrawer = false
@@ -203,6 +215,7 @@ private fun KrnlLauncherRoot(
     ) {
         HomeScreen(
             state = state,
+            netSpeedFlow = viewModel.netSpeed,
             onLaunchApp = viewModel::requestLaunch,
             onLongPressApp = viewModel::openAppActions,
             onOpenDrawer = {
@@ -224,7 +237,7 @@ private fun KrnlLauncherRoot(
             onMediaPlayPause = viewModel::mediaTogglePlayPause,
             onMediaNext = viewModel::mediaSkipNext,
             onMediaOpenPlayer = viewModel::mediaOpenPlayer,
-            isVisible = isResumed && !showDrawer && !showSettings && !showWellbeingDeck,
+            isVisible = homeActive,
             onPickSlot = { slot ->
                 viewModel.clearQuery()
                 pickSlot = slot
@@ -240,7 +253,8 @@ private fun KrnlLauncherRoot(
         ) {
             val picking = pickSlot
             AppDrawerScreen(
-                state = state,
+                drawer = drawer,
+                settings = state.settings,
                 onClose = {
                     viewModel.clearQuery()
                     pickSlot = null
@@ -249,7 +263,7 @@ private fun KrnlLauncherRoot(
                 onQueryChange = if (picking != null) viewModel::setQueryOnly else viewModel::onQueryChange,
                 onSubmitQuery = {
                     if (picking != null) {
-                        state.filteredApps.firstOrNull()?.let { app ->
+                        drawer.filteredApps.firstOrNull()?.let { app ->
                             viewModel.setSlot(picking, app)
                             pickSlot = null
                             showDrawer = false
@@ -369,11 +383,7 @@ private fun KrnlLauncherRoot(
                     .border(1.dp, colors.accent, RoundedCornerShape(12.dp))
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.accent
-                )
+                KrnlText(text = msg, style = KrnlType.labelMedium, color = colors.accent)
             }
         }
     }

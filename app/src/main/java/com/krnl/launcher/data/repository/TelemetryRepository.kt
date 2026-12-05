@@ -2,10 +2,7 @@ package com.krnl.launcher.data.repository
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.net.TrafficStats
-import android.os.BatteryManager
 import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
@@ -25,13 +22,8 @@ class TelemetryRepository(private val context: Context) {
         val tx = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
         val dtMs = (nowMs - lastSampleElapsedMs).coerceAtLeast(1L)
 
-        val rxSpeed = if (rx >= lastRxBytes && dtMs in 200L..15_000L) {
-            ((rx - lastRxBytes) * 1000L) / dtMs
-        } else 0L
-
-        val txSpeed = if (tx >= lastTxBytes && dtMs in 200L..15_000L) {
-            ((tx - lastTxBytes) * 1000L) / dtMs
-        } else 0L
+        val rxSpeed = if (rx >= lastRxBytes && dtMs in 200L..15_000L) ((rx - lastRxBytes) * 1000L) / dtMs else 0L
+        val txSpeed = if (tx >= lastTxBytes && dtMs in 200L..15_000L) ((tx - lastTxBytes) * 1000L) / dtMs else 0L
 
         lastRxBytes = rx
         lastTxBytes = tx
@@ -40,22 +32,6 @@ class TelemetryRepository(private val context: Context) {
     }
 
     fun snapshot(): SystemTelemetry {
-        val rxSpeed = 0L
-        val txSpeed = 0L
-
-        val batteryIntent = runCatching {
-            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        }.getOrNull()
-
-        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val batteryPct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
-        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-        val tempTenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-        val tempC = tempTenths / 10f
-
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         activityManager?.getMemoryInfo(memInfo)
@@ -70,8 +46,7 @@ class TelemetryRepository(private val context: Context) {
             free to total.coerceAtLeast(1f)
         }.getOrDefault(0f to 1f)
 
-        val uptimeMs = SystemClock.elapsedRealtime()
-        val totalMinutes = uptimeMs / 60_000L
+        val totalMinutes = SystemClock.elapsedRealtime() / 60_000L
         val days = totalMinutes / (60 * 24)
         val hours = (totalMinutes % (60 * 24)) / 60
         val mins = totalMinutes % 60
@@ -81,23 +56,15 @@ class TelemetryRepository(private val context: Context) {
             String.format(Locale.US, "%02dh %02dm", hours, mins)
         }
 
-        val kernel = System.getProperty("os.version")
-            ?.substringBefore("-")
-            ?.take(12)
-            ?: "linux"
+        val kernel = System.getProperty("os.version")?.substringBefore("-")?.take(12) ?: "linux"
 
         return SystemTelemetry(
-            batteryPercent = batteryPct,
-            isCharging = isCharging,
-            batteryTempC = tempC,
             usedRamMb = usedRamMb,
             totalRamMb = totalRamMb,
             freeStorageGb = freeGb,
             totalStorageGb = totalGb,
             uptimeFormatted = uptimeStr,
-            kernelVersion = kernel,
-            rxBytesPerSec = rxSpeed,
-            txBytesPerSec = txSpeed
+            kernelVersion = kernel
         )
     }
 }

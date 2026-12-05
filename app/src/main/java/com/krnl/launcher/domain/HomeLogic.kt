@@ -41,6 +41,7 @@ object PinSlots {
     const val EMPTY = "-"
 
     fun normalize(slots: List<String>, max: Int): List<String> {
+        if (max <= 0) return emptyList()
         val seen = HashSet<String>()
         val cleaned = slots.take(max).map { key ->
             if (key == EMPTY || key.isBlank() || !seen.add(key)) EMPTY else key
@@ -50,17 +51,18 @@ object PinSlots {
 
     fun add(slots: List<String>, key: String, isInstalled: (String) -> Boolean, max: Int): List<String>? {
         val current = normalize(slots, max)
+        if (max <= 0 || key == EMPTY || key.isBlank()) return current
         if (key in current) return current
         val free = current.indexOfFirst { it == EMPTY || !isInstalled(it) }
         return when {
-            free >= 0 -> current.toMutableList().also { it[free] = key }
-            current.size < max -> current + key
+            free >= 0 -> normalize(current.toMutableList().also { it[free] = key }, max)
+            current.size < max -> normalize(current + key, max)
             else -> null
         }
     }
 
     fun set(slots: List<String>, index: Int, key: String, max: Int): List<String> {
-        if (index !in 0 until max) return normalize(slots, max)
+        if (max <= 0 || index !in 0 until max || key == EMPTY || key.isBlank()) return normalize(slots, max)
         val current = normalize(slots, max).toMutableList()
         while (current.size <= index) current += EMPTY
         val previous = current[index]
@@ -74,6 +76,7 @@ object PinSlots {
         normalize(slots.map { if (it == key) EMPTY else it }, max)
 
     fun move(slots: List<String>, key: String, delta: Int, max: Int): List<String> {
+        if (max <= 0) return emptyList()
         val current = normalize(slots, max).toMutableList()
         val idx = current.indexOf(key)
         if (idx < 0) return current
@@ -105,24 +108,29 @@ object HourlyBuckets {
 
 object Intervals {
 
-    fun unionLength(intervals: List<Pair<Long, Long>>): Long {
-        if (intervals.isEmpty()) return 0L
+    fun merge(intervals: List<Pair<Long, Long>>): List<Pair<Long, Long>> {
+        if (intervals.isEmpty()) return emptyList()
         val sorted = intervals.filter { it.second > it.first }.sortedBy { it.first }
-        var total = 0L
-        var curStart = Long.MIN_VALUE
-        var curEnd = Long.MIN_VALUE
-        for ((s, e) in sorted) {
+        if (sorted.isEmpty()) return emptyList()
+        val out = ArrayList<Pair<Long, Long>>(sorted.size)
+        var curStart = sorted[0].first
+        var curEnd = sorted[0].second
+        for (i in 1 until sorted.size) {
+            val (s, e) = sorted[i]
             if (s > curEnd) {
-                if (curEnd > curStart) total += curEnd - curStart
+                out.add(curStart to curEnd)
                 curStart = s
                 curEnd = e
             } else if (e > curEnd) {
                 curEnd = e
             }
         }
-        if (curEnd > curStart) total += curEnd - curStart
-        return total
+        out.add(curStart to curEnd)
+        return out
     }
+
+    fun unionLength(intervals: List<Pair<Long, Long>>): Long =
+        merge(intervals).sumOf { it.second - it.first }
 }
 
 object BudgetMath {

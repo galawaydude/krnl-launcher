@@ -24,32 +24,33 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.krnl.launcher.data.model.AppEntry
+import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.domain.CliResult
-import com.krnl.launcher.ui.LauncherUiState
+import com.krnl.launcher.ui.DrawerUiState
 import com.krnl.launcher.ui.components.KrnlChipButton
 import com.krnl.launcher.ui.components.SectionHeader
+import com.krnl.launcher.ui.theme.KrnlText
+import com.krnl.launcher.ui.theme.KrnlType
 import com.krnl.launcher.ui.theme.LocalKrnlColors
 import com.krnl.launcher.util.Haptics
 import kotlinx.coroutines.launch
@@ -57,7 +58,8 @@ import java.util.Locale
 
 @Composable
 fun AppDrawerScreen(
-    state: LauncherUiState,
+    drawer: DrawerUiState,
+    settings: KrnlSettings,
     onClose: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmitQuery: () -> Unit,
@@ -80,29 +82,22 @@ fun AppDrawerScreen(
     }
     val colors = LocalKrnlColors.current
     val context = LocalContext.current
-    val haptics = state.settings.hapticsEnabled
+    val haptics = settings.hapticsEnabled
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
-    val alphabetIndex = remember(state.filteredApps, state.settings.aliases) {
+    val alphabetIndex = remember(drawer.filteredApps, settings.aliases) {
         val map = linkedMapOf<Char, Int>()
-        state.filteredApps.forEachIndexed { idx, app ->
-            val first = app.displayLabel(state.settings.aliases)
+        drawer.filteredApps.forEachIndexed { idx, app ->
+            val first = app.displayLabel(settings.aliases)
                 .trim()
                 .firstOrNull()
                 ?.uppercaseChar()
                 ?.let { if (it in 'A'..'Z') it else '#' }
                 ?: '#'
-            if (!map.containsKey(first)) {
-                map[first] = idx
-            }
+            if (!map.containsKey(first)) map[first] = idx
         }
         map
-    }
-
-    val sharedLabels = remember(state.allApps, state.settings.aliases) {
-        state.allApps.groupingBy { it.displayLabel(state.settings.aliases).lowercase(Locale.US) }
-            .eachCount().filterValues { it > 1 }.keys
     }
 
     Column(
@@ -122,16 +117,16 @@ fun AppDrawerScreen(
             SectionHeader(
                 tag = when {
                     pickingSlot != null -> "TILE ${pickingSlot + 1}"
-                    state.showHiddenVault -> "VAULT"
+                    drawer.showHiddenVault -> "VAULT"
                     else -> "APPS"
                 },
                 title = when {
                     pickingSlot != null -> "CHOOSE AN APP"
-                    state.showHiddenVault -> "HIDDEN APPS"
+                    drawer.showHiddenVault -> "HIDDEN APPS"
                     else -> "ALL APPS"
                 },
-                trailing = "${state.filteredApps.size}",
-                activeLed = state.showHiddenVault,
+                trailing = "${drawer.filteredApps.size}",
+                activeLed = drawer.showHiddenVault,
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(10.dp))
@@ -155,25 +150,25 @@ fun AppDrawerScreen(
                 .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
+            KrnlText(
                 text = ">",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                style = KrnlType.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = colors.accent
             )
             Spacer(Modifier.width(10.dp))
             Box(modifier = Modifier.weight(1f)) {
-                if (state.query.isEmpty()) {
-                    Text(
+                if (drawer.query.isEmpty()) {
+                    KrnlText(
                         text = "search apps, =24*7, or >help",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = KrnlType.bodyMedium,
                         color = colors.textMuted
                     )
                 }
                 BasicTextField(
-                    value = state.query,
+                    value = drawer.query,
                     onValueChange = onQueryChange,
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.textPrimary),
+                    textStyle = KrnlType.bodyLarge.copy(color = colors.textPrimary),
                     cursorBrush = SolidColor(colors.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = {
@@ -183,22 +178,22 @@ fun AppDrawerScreen(
                     modifier = Modifier.fillMaxWidth().focusRequester(searchFocus)
                 )
             }
-            if (state.query.isNotEmpty()) {
+            if (drawer.query.isNotEmpty()) {
                 Spacer(Modifier.width(8.dp))
-                Text(
+                KrnlText(
                     text = "[CLR]",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = KrnlType.labelSmall,
                     color = colors.textSecondary,
                     modifier = Modifier.clickable {
                         Haptics.tick(context, haptics)
                         onClearQuery()
                     }
                 )
-            } else if (state.showHiddenVault) {
+            } else if (drawer.showHiddenVault) {
                 Spacer(Modifier.width(8.dp))
-                Text(
+                KrnlText(
                     text = "[EXIT]",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = KrnlType.labelSmall,
                     color = colors.accent,
                     modifier = Modifier.clickable {
                         Haptics.tick(context, haptics)
@@ -208,10 +203,10 @@ fun AppDrawerScreen(
             }
         }
 
-        if (state.cliResult !is CliResult.None) {
+        if (drawer.cliResult !is CliResult.None) {
             Spacer(Modifier.height(10.dp))
             CliResultCard(
-                result = state.cliResult,
+                result = drawer.cliResult,
                 onExecute = {
                     Haptics.click(context, haptics)
                     onSubmitQuery()
@@ -222,20 +217,20 @@ fun AppDrawerScreen(
         Spacer(Modifier.height(10.dp))
 
         Row(modifier = Modifier.weight(1f)) {
-            if (state.filteredApps.isEmpty()) {
+            if (drawer.filteredApps.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (state.showHiddenVault) {
+                    KrnlText(
+                        text = if (drawer.showHiddenVault) {
                             "Vault is empty.\nLong-press any app to hide it."
                         } else {
-                            "No matching process.\nTry > help for shell commands."
+                            "No matching apps.\nTry > help for commands."
                         },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = KrnlType.bodyMedium,
                         color = colors.textMuted
                     )
                 }
@@ -248,12 +243,12 @@ fun AppDrawerScreen(
                     contentPadding = PaddingValues(vertical = 4.dp)
                 ) {
                     items(
-                        items = state.filteredApps,
+                        items = drawer.filteredApps,
                         key = { it.key }
                     ) { app ->
-                        val displayName = app.displayLabel(state.settings.aliases)
-                        val isPinned = state.settings.pinnedKeys.contains(app.key)
-                        val isGuarded = state.settings.guardedKeys.contains(app.key)
+                        val displayName = app.displayLabel(settings.aliases)
+                        val isPinned = settings.pinnedKeys.contains(app.key)
+                        val isGuarded = settings.guardedKeys.contains(app.key)
 
                         Row(
                             modifier = Modifier
@@ -272,9 +267,9 @@ fun AppDrawerScreen(
                                 .padding(vertical = 11.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
+                            KrnlText(
                                 text = displayName,
-                                style = MaterialTheme.typography.bodyLarge.copy(
+                                style = KrnlType.bodyLarge.copy(
                                     fontWeight = if (isPinned) FontWeight.SemiBold else FontWeight.Normal
                                 ),
                                 color = colors.textPrimary,
@@ -282,44 +277,28 @@ fun AppDrawerScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            if (displayName.lowercase(Locale.US) in sharedLabels && !app.isWorkProfile) {
+                            if (displayName.lowercase(Locale.US) in drawer.sharedLabels && !app.isWorkProfile) {
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = app.vendor,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textMuted
-                                )
+                                KrnlText(text = app.vendor, style = KrnlType.labelSmall, color = colors.textMuted)
                             }
                             if (app.isWorkProfile) {
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "WRK",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textMuted
-                                )
+                                KrnlText(text = "WRK", style = KrnlType.labelSmall, color = colors.textMuted)
                             }
                             if (isGuarded) {
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "GRD",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.accent
-                                )
+                                KrnlText(text = "GRD", style = KrnlType.labelSmall, color = colors.accent)
                             }
                             if (isPinned) {
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "PIN",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textSecondary
-                                )
+                                KrnlText(text = "PIN", style = KrnlType.labelSmall, color = colors.textSecondary)
                             }
                         }
                     }
                 }
             }
 
-            if (state.query.isBlank() && alphabetIndex.size > 4) {
+            if (drawer.query.isBlank() && alphabetIndex.size > 4) {
                 Spacer(Modifier.width(6.dp))
                 Column(
                     modifier = Modifier
@@ -329,16 +308,14 @@ fun AppDrawerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     alphabetIndex.entries.forEach { (letter, targetIndex) ->
-                        Text(
+                        KrnlText(
                             text = letter.toString(),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = KrnlType.labelSmall,
                             color = colors.textMuted,
                             modifier = Modifier
                                 .clickable {
                                     Haptics.tick(context, haptics)
-                                    coroutineScope.launch {
-                                        listState.scrollToItem(targetIndex)
-                                    }
+                                    coroutineScope.launch { listState.scrollToItem(targetIndex) }
                                 }
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
                         )
@@ -365,31 +342,19 @@ private fun CliResultCard(
     ) {
         when (result) {
             is CliResult.CalcOutput -> {
-                Text(
-                    text = "RESULT",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.accent
-                )
+                KrnlText(text = "RESULT", style = KrnlType.labelSmall, color = colors.accent)
                 Spacer(Modifier.height(4.dp))
-                Text(
+                KrnlText(
                     text = "${result.expression} = ${result.formattedResult}",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = KrnlType.headlineMedium,
                     color = colors.textPrimary
                 )
             }
             is CliResult.InfoMessage -> {
-                Text(
-                    text = result.title,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.accent
-                )
+                KrnlText(text = result.title, style = KrnlType.labelSmall, color = colors.accent)
                 Spacer(Modifier.height(6.dp))
                 result.lines.forEach { line ->
-                    Text(
-                        text = line,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary
-                    )
+                    KrnlText(text = line, style = KrnlType.bodyMedium, color = colors.textSecondary)
                 }
             }
             else -> {
@@ -405,18 +370,14 @@ private fun CliResultCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
+                    KrnlText(
                         text = label.uppercase(Locale.US),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = KrnlType.labelMedium,
                         color = colors.textPrimary,
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(10.dp))
-                    KrnlChipButton(
-                        label = "EXEC ↵",
-                        highlighted = true,
-                        onClick = onExecute
-                    )
+                    KrnlChipButton(label = "EXEC ↵", highlighted = true, onClick = onExecute)
                 }
             }
         }
