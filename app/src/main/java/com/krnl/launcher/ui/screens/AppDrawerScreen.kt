@@ -100,10 +100,15 @@ fun AppDrawerScreen(
         map
     }
 
+    val sharedLabels = remember(state.allApps, state.settings.aliases) {
+        state.allApps.groupingBy { it.displayLabel(state.settings.aliases).lowercase(Locale.US) }
+            .eachCount().filterValues { it > 1 }.keys
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bg.copy(alpha = 0.96f))
+            .background(colors.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
@@ -277,6 +282,14 @@ fun AppDrawerScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (displayName.lowercase(Locale.US) in sharedLabels && !app.isWorkProfile) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = app.vendor,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textMuted
+                                )
+                            }
                             if (app.isWorkProfile) {
                                 Spacer(Modifier.width(6.dp))
                                 Text(

@@ -80,9 +80,9 @@ fun AppActionOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SectionHeader(
-                tag = "PROC",
+                tag = "APP",
                 title = app.label.uppercase(Locale.US),
-                trailing = if (isPinned) "PINNED" else "BIN",
+                trailing = if (isPinned) "PINNED" else null,
                 activeLed = isPinned || isGuarded
             )
 

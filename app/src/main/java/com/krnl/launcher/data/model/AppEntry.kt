@@ -16,6 +16,13 @@ data class AppEntry(
     val componentName: ComponentName
         get() = ComponentName(packageName, activityName)
 
+    val vendor: String
+        get() {
+            val parts = packageName.split('.')
+            val v = parts.getOrNull(1) ?: packageName
+            return if (v == "android") "AOSP" else v.uppercase(java.util.Locale.US)
+        }
+
     fun displayLabel(aliases: Map<String, String>): String {
         return aliases[key]?.takeIf { it.isNotBlank() } ?: label
     }
