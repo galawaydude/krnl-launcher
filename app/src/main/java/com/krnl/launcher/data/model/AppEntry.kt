@@ -12,7 +12,7 @@ data class AppEntry(
     val userHandle: UserHandle,
     val isWorkProfile: Boolean = false
 ) {
-    val key: String = "$packageName/$activityName"
+    val key: String = if (isWorkProfile) "$packageName/$activityName@${userHandle.hashCode()}" else "$packageName/$activityName"
     val componentName: ComponentName
         get() = ComponentName(packageName, activityName)
 

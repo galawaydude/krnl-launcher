@@ -28,8 +28,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface LauncherNavEvent {
     data object OpenSystemDeck : LauncherNavEvent
@@ -43,8 +46,7 @@ sealed interface LauncherNavEvent {
 data class LauncherUiState(
     val settings: KrnlSettings = KrnlSettings(),
     val allApps: List<AppEntry> = emptyList(),
-    val pinnedApps: List<AppEntry> = emptyList(),
-    val usualApps: List<AppEntry> = emptyList(),
+    val pinSlots: List<AppEntry?> = List(KrnlSettings.MAX_PINS) { null },
     val filteredApps: List<AppEntry> = emptyList(),
     val query: String = "",
     val cliResult: CliResult = CliResult.None,
@@ -57,10 +59,10 @@ data class LauncherUiState(
     val selectedActionApp: AppEntry? = null
 ) {
     val primaryPins: List<AppEntry?>
-        get() = List(KrnlSettings.PRIMARY_PINS) { pinnedApps.getOrNull(it) }
+        get() = pinSlots.subList(0, KrnlSettings.PRIMARY_PINS)
 
     val stagePins: List<AppEntry?>
-        get() = List(KrnlSettings.MAX_PINS - KrnlSettings.PRIMARY_PINS) { pinnedApps.getOrNull(KrnlSettings.PRIMARY_PINS + it) }
+        get() = pinSlots.subList(KrnlSettings.PRIMARY_PINS, KrnlSettings.MAX_PINS)
 
     val nowPlayingTitle: String
         get() = media.title.ifBlank { settings.lastMediaTitle }
@@ -84,6 +86,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _wellbeing = MutableStateFlow(DigitalWellbeingSnapshot())
     private val _pendingGuardedApp = MutableStateFlow<AppEntry?>(null)
     private val _selectedActionApp = MutableStateFlow<AppEntry?>(null)
+    private val _nowMs = MutableStateFlow(System.currentTimeMillis())
 
     private val _events = MutableSharedFlow<LauncherNavEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<LauncherNavEvent> = _events.asSharedFlow()
@@ -104,7 +107,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _wellbeing,
         mediaRepo.playback,
         _pendingGuardedApp,
-        _selectedActionApp
+        _selectedActionApp,
+        _nowMs
     ) { values ->
         val settings = values[0] as KrnlSettings
         @Suppress("UNCHECKED_CAST")
@@ -116,29 +120,21 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val media = values[6] as MediaPlaybackInfo
         val pendingGuarded = values[7] as AppEntry?
         val actionApp = values[8] as AppEntry?
+        val nowMs = values[9] as Long
 
         val appByKey = apps.associateBy { it.key }
-        val pinned = settings.pinnedKeys.mapNotNull { appByKey[it] }.take(KrnlSettings.MAX_PINS)
+        val slots = List(KrnlSettings.MAX_PINS) { i ->
+            settings.pinnedKeys.getOrNull(i)
+                ?.let { appByKey[it] }
+                ?.takeUnless { settings.hiddenKeys.contains(it.key) }
+        }
 
         val stage = StageResolver.resolve(
             mode = settings.playerMode,
             isPlaying = media.isPlaying,
             lastPlayedAtMs = settings.lastMediaAtMs,
-            nowMs = System.currentTimeMillis()
+            nowMs = nowMs
         )
-
-        val visiblePinKeys = buildSet {
-            pinned.take(KrnlSettings.PRIMARY_PINS).forEach { add(it.packageName) }
-            if (stage == StageState.APPS) pinned.drop(KrnlSettings.PRIMARY_PINS).forEach { add(it.packageName) }
-        }
-        val appByPackage = apps.filterNot { it.isWorkProfile }.associateBy { it.packageName }
-        val usual = wellbeing.usualPackages
-            .asSequence()
-            .filterNot { it in visiblePinKeys || it in settings.suggestionBlocklist }
-            .mapNotNull { appByPackage[it] }
-            .filterNot { settings.hiddenKeys.contains(it.key) }
-            .take(4)
-            .toList()
 
         val cliResult = CommandParser.parse(query)
 
@@ -171,8 +167,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         LauncherUiState(
             settings = settings,
             allApps = apps,
-            pinnedApps = pinned,
-            usualApps = usual,
+            pinSlots = slots,
             filteredApps = filtered,
             query = query,
             cliResult = cliResult,
@@ -194,7 +189,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             appRepo.apps.collect { apps ->
                 if (apps.isNotEmpty()) {
-                    settingsRepo.initializeDefaultPinsIfNeeded(apps)
+                    if (!settingsRepo.settings.first().hasInitializedDefaults) {
+                        val defaults = withContext(Dispatchers.IO) { appRepo.resolveDefaultSlots(apps) }
+                        settingsRepo.initializeDefaultPinsIfNeeded(defaults)
+                    }
                     refreshWellbeing(apps)
                 }
             }
@@ -208,38 +206,63 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
         }
         viewModelScope.launch {
-            var wasPlaying = false
+            var lastKey = ""
+            var lastPlaying = false
+            var lastWriteMs = 0L
             mediaRepo.playback.collect { info ->
-                if (info.title.isNotBlank() && (info.isPlaying || wasPlaying)) {
-                    settingsRepo.recordMedia(info.title, info.artist, info.packageName, System.currentTimeMillis())
+                if (info.title.isBlank()) {
+                    lastPlaying = false
+                    return@collect
                 }
-                wasPlaying = info.isPlaying && info.title.isNotBlank()
+                val now = System.currentTimeMillis()
+                val key = "${info.packageName}|${info.title}|${info.artist}"
+                val changed = key != lastKey || info.isPlaying != lastPlaying
+                val stale = info.isPlaying && now - lastWriteMs > MEDIA_WRITE_INTERVAL_MS
+                if ((info.isPlaying || lastPlaying) && (changed || stale)) {
+                    settingsRepo.recordMedia(info.title, info.artist, info.packageName, now)
+                    lastWriteMs = now
+                }
+                lastKey = key
+                lastPlaying = info.isPlaying
             }
         }
         mediaRepo.refreshSessions()
     }
 
     fun refreshTelemetry() {
+        _nowMs.value = System.currentTimeMillis()
         viewModelScope.launch(Dispatchers.IO) {
-            _telemetry.value = telemetryRepo.snapshot()
+            val fresh = telemetryRepo.snapshot()
+            _telemetry.update { prev -> fresh.copy(rxBytesPerSec = prev.rxBytesPerSec, txBytesPerSec = prev.txBytesPerSec) }
         }
         refreshWellbeing(appRepo.apps.value)
         mediaRepo.refreshSessions()
     }
 
+    fun tick() {
+        _nowMs.value = System.currentTimeMillis()
+    }
+
+    fun onHomePressed() {
+        _query.value = ""
+        _selectedActionApp.value = null
+        _showHiddenVault.value = false
+        if (_pendingGuardedApp.value != null) resistGuardedLaunch()
+        _events.tryEmit(LauncherNavEvent.CloseOverlays)
+    }
+
     fun refreshNetworkSpeed() {
         viewModelScope.launch(Dispatchers.IO) {
             val (rx, tx) = telemetryRepo.sampleNetworkSpeed()
-            _telemetry.value = _telemetry.value.copy(rxBytesPerSec = rx, txBytesPerSec = tx)
+            _telemetry.update { it.copy(rxBytesPerSec = rx, txBytesPerSec = tx) }
         }
     }
 
     private fun refreshWellbeing(apps: List<AppEntry>) {
         if (wellbeingJob?.isActive == true) return
         wellbeingJob = viewModelScope.launch(Dispatchers.IO) {
-            val labels = apps.associate { it.packageName to it.label }
-            val launchable = apps.mapTo(HashSet()) { it.packageName }
-            _wellbeing.value = usageRepo.snapshotToday(labels, launchable)
+            val labels = apps.filterNot { it.isWorkProfile }.associate { it.packageName to it.label }
+            _wellbeing.value = runCatching { usageRepo.snapshotToday(labels) }.getOrElse { _wellbeing.value }
         }
     }
 
@@ -320,7 +343,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (uiState.value.settings.guardedKeys.contains(app.key)) {
             _pendingGuardedApp.value = app
         } else {
-            appRepo.launch(app)
+            launchNow(app)
+        }
+    }
+
+    private fun launchNow(app: AppEntry) {
+        if (!appRepo.launch(app)) {
+            val name = app.displayLabel(uiState.value.settings.aliases)
+            _events.tryEmit(LauncherNavEvent.Toast("Can't open $name"))
         }
     }
 
@@ -328,7 +358,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val app = _pendingGuardedApp.value ?: return
         _pendingGuardedApp.value = null
         viewModelScope.launch { settingsRepo.recordGuardedOpened() }
-        appRepo.launch(app)
+        launchNow(app)
     }
 
     fun resistGuardedLaunch() {
@@ -347,11 +377,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _selectedActionApp.value = null
     }
 
-    fun togglePin(app: AppEntry) = viewModelScope.launch { settingsRepo.togglePin(app.key) }
+    fun togglePin(app: AppEntry) = viewModelScope.launch {
+        if (uiState.value.settings.pinnedKeys.contains(app.key)) {
+            settingsRepo.unpin(app.key)
+        } else {
+            val installed = appRepo.apps.value.mapTo(HashSet()) { it.key }
+            val ok = settingsRepo.pin(app.key) { it in installed && it !in uiState.value.settings.hiddenKeys }
+            if (!ok) _events.tryEmit(LauncherNavEvent.Toast("Home is full · unpin a tile first"))
+        }
+    }
     fun movePin(app: AppEntry, delta: Int) = viewModelScope.launch { settingsRepo.movePin(app.key, delta) }
     fun toggleHidden(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleHidden(app.key) }
     fun toggleGuarded(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleGuarded(app.key) }
-    fun toggleSuggestionBlocked(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleSuggestionBlocked(app.packageName) }
     fun setAlias(app: AppEntry, alias: String) = viewModelScope.launch { settingsRepo.setAlias(app.key, alias) }
 
     fun openAppInfo(app: AppEntry) = appRepo.openAppInfo(app)
@@ -360,12 +397,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun openDefaultHomeSettings() = appRepo.openDefaultHomeSettings()
     fun openUsageAccessSettings() = usageRepo.openUsageAccessSettings()
 
+    private var resumeJob: Job? = null
+
     fun mediaTogglePlayPause() {
         val media = uiState.value.media
-        if (media.hasActiveSession) mediaRepo.togglePlayPause() else mediaRepo.resume()
+        if (media.hasActiveSession) {
+            mediaRepo.togglePlayPause()
+            return
+        }
+        mediaRepo.resume()
+        resumeJob?.cancel()
+        resumeJob = viewModelScope.launch {
+            delay(1_200L)
+            mediaRepo.refreshSessions()
+            if (!uiState.value.media.isPlaying) mediaOpenPlayer()
+        }
     }
-
-    fun mediaResume() = mediaRepo.resume()
     fun mediaSkipNext() = mediaRepo.skipNext()
     fun mediaSkipPrevious() = mediaRepo.skipPrevious()
     fun mediaOpenPlayer() = mediaRepo.openPlayer(uiState.value.settings.lastMediaPackage)
@@ -387,4 +434,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setGuardDelaySeconds(seconds: Int) = viewModelScope.launch { settingsRepo.setGuardDelaySeconds(seconds) }
     fun setDailyBudgetMinutes(minutes: Int) = viewModelScope.launch { settingsRepo.setDailyBudgetMinutes(minutes) }
     fun setPlayerMode(mode: PlayerMode) = viewModelScope.launch { settingsRepo.setPlayerMode(mode) }
+
+    private companion object {
+        const val MEDIA_WRITE_INTERVAL_MS = 60_000L
+    }
 }

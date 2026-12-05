@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.SystemClock
@@ -36,16 +37,12 @@ class MediaRepository(private val context: Context) {
     val playback: StateFlow<MediaPlaybackInfo> = _playback.asStateFlow()
 
     private var activeController: MediaController? = null
+    private val watched = LinkedHashMap<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
     private var sessionsListenerRegistered = false
-
-    private val controllerCallback = object : MediaController.Callback() {
-        override fun onPlaybackStateChanged(state: PlaybackState?) = emitCurrentState()
-        override fun onMetadataChanged(metadata: MediaMetadata?) = emitCurrentState()
-        override fun onSessionDestroyed() = refreshSessions()
-    }
+    private val labelCache = HashMap<String, String>()
 
     private val sessionsChangedListener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-        bindBestController(controllers.orEmpty())
+        watchControllers(controllers.orEmpty())
     }
 
     fun isNotificationAccessGranted(): Boolean {
@@ -65,45 +62,82 @@ class MediaRepository(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun refreshSessions() {
         val manager = mediaSessionManager
         val granted = isNotificationAccessGranted()
         if (!granted || manager == null) {
-            unbindController()
+            unwatchAll()
+            if (sessionsListenerRegistered) {
+                runCatching { manager?.removeOnActiveSessionsChangedListener(sessionsChangedListener) }
+                sessionsListenerRegistered = false
+            }
             _playback.value = MediaPlaybackInfo(hasPermission = false)
             return
         }
 
         if (!sessionsListenerRegistered) {
             runCatching {
-                manager.addOnActiveSessionsChangedListener(
-                    sessionsChangedListener,
-                    listenerComponent
-                )
+                manager.addOnActiveSessionsChangedListener(sessionsChangedListener, listenerComponent)
                 sessionsListenerRegistered = true
             }
         }
 
-        val controllers = runCatching {
-            manager.getActiveSessions(listenerComponent)
-        }.getOrDefault(emptyList())
-
-        bindBestController(controllers)
+        val controllers = runCatching { manager.getActiveSessions(listenerComponent) }.getOrDefault(emptyList())
+        watchControllers(controllers)
     }
 
-    private fun bindBestController(controllers: List<MediaController>) {
-        val best = controllers.firstOrNull {
-            it.playbackState?.state == PlaybackState.STATE_PLAYING
-        } ?: controllers.firstOrNull {
-            !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
-        } ?: controllers.firstOrNull()
+    @Synchronized
+    private fun watchControllers(controllers: List<MediaController>) {
+        val tokens = controllers.map { it.sessionToken }.toSet()
+        watched.keys.filter { it !in tokens }.forEach { token ->
+            watched.remove(token)?.let { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
+        }
+        controllers.forEach { controller ->
+            if (watched.containsKey(controller.sessionToken)) return@forEach
+            val cb = object : MediaController.Callback() {
+                override fun onPlaybackStateChanged(state: PlaybackState?) = pickBest()
+                override fun onMetadataChanged(metadata: MediaMetadata?) = pickBest()
+                override fun onSessionDestroyed() = refreshSessions()
+            }
+            if (runCatching { controller.registerCallback(cb) }.isSuccess) {
+                watched[controller.sessionToken] = controller to cb
+            }
+        }
+        pickBest()
+    }
 
-        if (activeController?.sessionToken != best?.sessionToken) {
-            unbindController()
-            activeController = best
-            runCatching { activeController?.registerCallback(controllerCallback) }
+    @Synchronized
+    private fun pickBest() {
+        val controllers = watched.values.map { it.first }
+        val current = activeController?.takeIf { c -> controllers.any { it.sessionToken == c.sessionToken } }
+        activeController = when {
+            current != null && isPlayingState(current.playbackState?.state) -> current
+            else -> controllers.firstOrNull { isPlayingState(it.playbackState?.state) }
+                ?: current
+                ?: controllers.firstOrNull { !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank() }
+                ?: controllers.firstOrNull()
         }
         emitCurrentState()
+    }
+
+    private fun isPlayingState(state: Int?): Boolean = when (state) {
+        PlaybackState.STATE_PLAYING,
+        PlaybackState.STATE_BUFFERING,
+        PlaybackState.STATE_CONNECTING,
+        PlaybackState.STATE_SKIPPING_TO_NEXT,
+        PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+        PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM,
+        PlaybackState.STATE_FAST_FORWARDING,
+        PlaybackState.STATE_REWINDING -> true
+        else -> false
+    }
+
+    private fun appLabel(pkg: String): String = labelCache.getOrPut(pkg) {
+        runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault("")
     }
 
     private fun emitCurrentState() {
@@ -112,21 +146,22 @@ class MediaRepository(private val context: Context) {
             _playback.value = MediaPlaybackInfo(hasPermission = true, hasActiveSession = false)
             return
         }
-
-        val meta = controller.metadata
-        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        val meta = runCatching { controller.metadata }.getOrNull()
+        val rawTitle = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
             ?: ""
-        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        val rawArtist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
             ?: ""
-        val state = controller.playbackState?.state
-        val isPlaying = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        val isPlaying = isPlayingState(runCatching { controller.playbackState?.state }.getOrNull())
+        val label = appLabel(controller.packageName)
+        val title = rawTitle.trim().ifBlank { if (isPlaying) label else "" }
+        val artist = if (rawTitle.isBlank()) "" else rawArtist.trim().ifBlank { label }
 
         _playback.value = MediaPlaybackInfo(
             hasPermission = true,
-            hasActiveSession = title.isNotBlank() || isPlaying,
+            hasActiveSession = title.isNotBlank(),
             isPlaying = isPlaying,
             title = title,
             artist = artist,
@@ -137,7 +172,7 @@ class MediaRepository(private val context: Context) {
     fun togglePlayPause() {
         val controller = activeController ?: return
         val controls = controller.transportControls
-        val isPlaying = controller.playbackState?.state == PlaybackState.STATE_PLAYING
+        val isPlaying = isPlayingState(controller.playbackState?.state)
         runCatching {
             if (isPlaying) controls.pause() else controls.play()
         }
@@ -174,13 +209,15 @@ class MediaRepository(private val context: Context) {
         }
     }
 
-    private fun unbindController() {
-        runCatching { activeController?.unregisterCallback(controllerCallback) }
+    @Synchronized
+    private fun unwatchAll() {
+        watched.values.forEach { (c, cb) -> runCatching { c.unregisterCallback(cb) } }
+        watched.clear()
         activeController = null
     }
 
     fun cleanup() {
-        unbindController()
+        unwatchAll()
         if (sessionsListenerRegistered) {
             runCatching { mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener) }
             sessionsListenerRegistered = false

@@ -18,6 +18,7 @@ class TelemetryRepository(private val context: Context) {
     private var lastTxBytes: Long = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
     private var lastSampleElapsedMs: Long = SystemClock.elapsedRealtime()
 
+    @Synchronized
     fun sampleNetworkSpeed(): Pair<Long, Long> {
         val nowMs = SystemClock.elapsedRealtime()
         val rx = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
@@ -39,7 +40,8 @@ class TelemetryRepository(private val context: Context) {
     }
 
     fun snapshot(): SystemTelemetry {
-        val (rxSpeed, txSpeed) = sampleNetworkSpeed()
+        val rxSpeed = 0L
+        val txSpeed = 0L
 
         val batteryIntent = runCatching {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))

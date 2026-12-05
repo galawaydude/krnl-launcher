@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.data.model.KrnlThemeId
+import com.krnl.launcher.domain.PinSlots
 import com.krnl.launcher.domain.PlayerMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -28,10 +29,9 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val THEME_ID = stringPreferencesKey("theme_id")
         val PINNED_LIST = stringPreferencesKey("pinned_list")
-        val HAS_INIT_DEFAULTS = booleanPreferencesKey("has_init_defaults_v2")
+        val HAS_INIT_DEFAULTS = booleanPreferencesKey("has_init_defaults_v3")
         val HIDDEN_SET = stringSetPreferencesKey("hidden_set")
         val GUARDED_SET = stringSetPreferencesKey("guarded_set")
-        val SUGGEST_BLOCK_SET = stringSetPreferencesKey("suggest_block_set")
         val DAILY_BUDGET_MIN = intPreferencesKey("daily_budget_min")
         val PLAYER_MODE = stringPreferencesKey("player_mode")
         val LAST_MEDIA_TITLE = stringPreferencesKey("last_media_title")
@@ -60,11 +60,10 @@ class SettingsRepository(private val context: Context) {
 
             KrnlSettings(
                 themeId = prefs[Keys.THEME_ID]?.let { KrnlThemeId.fromCliName(it) } ?: KrnlThemeId.TOKYO_NIGHT,
-                pinnedKeys = decodeList(prefs[Keys.PINNED_LIST]),
+                pinnedKeys = decodePins(prefs[Keys.PINNED_LIST]),
                 hasInitializedDefaults = prefs[Keys.HAS_INIT_DEFAULTS] ?: false,
                 hiddenKeys = prefs[Keys.HIDDEN_SET] ?: emptySet(),
                 guardedKeys = prefs[Keys.GUARDED_SET] ?: emptySet(),
-                suggestionBlocklist = prefs[Keys.SUGGEST_BLOCK_SET] ?: emptySet(),
                 aliases = decodeMap(prefs[Keys.ALIASES_RAW]),
                 hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
                 autoLaunchSingleMatch = prefs[Keys.AUTO_LAUNCH_SINGLE] ?: true,
@@ -83,38 +82,11 @@ class SettingsRepository(private val context: Context) {
             )
         }
 
-    suspend fun initializeDefaultPinsIfNeeded(apps: List<AppEntry>) {
-        if (apps.isEmpty()) return
+    suspend fun initializeDefaultPinsIfNeeded(defaults: List<String?>) {
         context.krnlDataStore.edit { prefs ->
             if (prefs[Keys.HAS_INIT_DEFAULTS] == true) return@edit
-            val preferredKeywords = listOf(
-                listOf("dialer", "phone", "telecom"),
-                listOf("messaging", "messages", "mms", "sms", "signal", "whatsapp", "telegram"),
-                listOf("camera"),
-                listOf("browser", "chrome", "firefox", "brave", "duckduckgo", "vivaldi"),
-                listOf("notes", "keep", "obsidian", "notion"),
-                listOf("photos", "gallery"),
-                listOf("maps", "osmand", "waze"),
-                listOf("deskclock", "clock"),
-                listOf("contacts"),
-                listOf("documentsui", "files", "filemanager")
-            )
-            val chosen = mutableListOf<String>()
-            for (group in preferredKeywords) {
-                val match = group.firstNotNullOfOrNull { kw ->
-                    apps.firstOrNull { app ->
-                        !chosen.contains(app.key) && !app.isWorkProfile &&
-                            (app.label.lowercase().contains(kw) || app.packageName.lowercase().contains(kw))
-                    }
-                }
-                if (match != null) chosen += match.key
-            }
-            if (chosen.size < KrnlSettings.MAX_PINS) {
-                apps.filterNot { chosen.contains(it.key) || it.isWorkProfile }
-                    .take(KrnlSettings.MAX_PINS - chosen.size)
-                    .forEach { chosen += it.key }
-            }
-            prefs[Keys.PINNED_LIST] = encodeList(chosen.take(KrnlSettings.MAX_PINS))
+            val slots = PinSlots.normalize(defaults.map { it ?: PinSlots.EMPTY }, KrnlSettings.MAX_PINS)
+            prefs[Keys.PINNED_LIST] = encodePins(slots)
             prefs[Keys.HAS_INIT_DEFAULTS] = true
         }
     }
@@ -123,29 +95,29 @@ class SettingsRepository(private val context: Context) {
         context.krnlDataStore.edit { it[Keys.THEME_ID] = themeId.cliName }
     }
 
-    suspend fun togglePin(appKey: String) {
+    suspend fun pin(appKey: String, isInstalled: (String) -> Boolean): Boolean {
+        var ok = false
         context.krnlDataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.PINNED_LIST]).toMutableList()
-            if (current.contains(appKey)) {
-                current.remove(appKey)
-            } else if (current.size < KrnlSettings.MAX_PINS) {
-                current.add(appKey)
+            val updated = PinSlots.add(decodePins(prefs[Keys.PINNED_LIST]), appKey, isInstalled, KrnlSettings.MAX_PINS)
+            if (updated != null) {
+                prefs[Keys.PINNED_LIST] = encodePins(updated)
+                prefs[Keys.HAS_INIT_DEFAULTS] = true
+                ok = true
             }
-            prefs[Keys.PINNED_LIST] = encodeList(current)
+        }
+        return ok
+    }
+
+    suspend fun unpin(appKey: String) {
+        context.krnlDataStore.edit { prefs ->
+            prefs[Keys.PINNED_LIST] = encodePins(PinSlots.remove(decodePins(prefs[Keys.PINNED_LIST]), appKey, KrnlSettings.MAX_PINS))
             prefs[Keys.HAS_INIT_DEFAULTS] = true
         }
     }
 
     suspend fun movePin(appKey: String, delta: Int) {
         context.krnlDataStore.edit { prefs ->
-            val current = decodeList(prefs[Keys.PINNED_LIST]).toMutableList()
-            val idx = current.indexOf(appKey)
-            val target = idx + delta
-            if (idx >= 0 && target in current.indices) {
-                val item = current.removeAt(idx)
-                current.add(target, item)
-                prefs[Keys.PINNED_LIST] = encodeList(current)
-            }
+            prefs[Keys.PINNED_LIST] = encodePins(PinSlots.move(decodePins(prefs[Keys.PINNED_LIST]), appKey, delta, KrnlSettings.MAX_PINS))
         }
     }
 
@@ -155,8 +127,7 @@ class SettingsRepository(private val context: Context) {
             if (!current.add(appKey)) {
                 current.remove(appKey)
             } else {
-                val pinned = decodeList(prefs[Keys.PINNED_LIST]).filterNot { it == appKey }
-                prefs[Keys.PINNED_LIST] = encodeList(pinned)
+                prefs[Keys.PINNED_LIST] = encodePins(PinSlots.remove(decodePins(prefs[Keys.PINNED_LIST]), appKey, KrnlSettings.MAX_PINS))
             }
             prefs[Keys.HIDDEN_SET] = current
         }
@@ -176,14 +147,6 @@ class SettingsRepository(private val context: Context) {
             val clean = alias.trim().replace("\n", " ").replace("|", "").replace("=", "")
             if (clean.isEmpty()) current.remove(appKey) else current[appKey] = clean
             prefs[Keys.ALIASES_RAW] = encodeMap(current)
-        }
-    }
-
-    suspend fun toggleSuggestionBlocked(packageName: String) {
-        context.krnlDataStore.edit { prefs ->
-            val current = (prefs[Keys.SUGGEST_BLOCK_SET] ?: emptySet()).toMutableSet()
-            if (!current.add(packageName)) current.remove(packageName)
-            prefs[Keys.SUGGEST_BLOCK_SET] = current
         }
     }
 
@@ -239,9 +202,11 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    private fun encodeList(items: List<String>): String = items.joinToString("\n")
-    private fun decodeList(raw: String?): List<String> =
-        raw?.split("\n")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    private fun encodePins(items: List<String>): String = items.joinToString("\n")
+    private fun decodePins(raw: String?): List<String> = PinSlots.normalize(
+        raw?.split("\n")?.map { it.trim() }.orEmpty(),
+        KrnlSettings.MAX_PINS
+    )
 
     private fun encodeMap(map: Map<String, String>): String =
         map.entries.joinToString("\n") { "${it.key}=${it.value}" }

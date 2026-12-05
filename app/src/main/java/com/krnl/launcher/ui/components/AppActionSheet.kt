@@ -46,8 +46,6 @@ fun AppActionOverlay(
     onMovePin: (Int) -> Unit,
     onToggleGuarded: () -> Unit,
     onToggleHidden: () -> Unit,
-    isSuggestionBlocked: Boolean,
-    onToggleSuggestion: () -> Unit,
     onSaveAlias: (String) -> Unit,
     onOpenInfo: () -> Unit,
     onUninstall: () -> Unit
@@ -189,16 +187,6 @@ fun AppActionOverlay(
                     modifier = Modifier.weight(1f)
                 )
             }
-
-            KrnlChipButton(
-                label = if (isSuggestionBlocked) "ALLOW IN USUALLY NOW" else "DON'T SUGGEST",
-                onClick = {
-                    Haptics.click(context, haptics)
-                    onToggleSuggestion()
-                    onDismiss()
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

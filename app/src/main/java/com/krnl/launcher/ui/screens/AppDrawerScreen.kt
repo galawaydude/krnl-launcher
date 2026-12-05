@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -67,8 +69,13 @@ fun AppDrawerScreen(
     autoFocusSearch: Boolean = false
 ) {
     val searchFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(autoFocusSearch) {
-        if (autoFocusSearch) runCatching { searchFocus.requestFocus() }
+        if (autoFocusSearch) {
+            withFrameNanos { }
+            runCatching { searchFocus.requestFocus() }
+            keyboard?.show()
+        }
     }
     val colors = LocalKrnlColors.current
     val context = LocalContext.current

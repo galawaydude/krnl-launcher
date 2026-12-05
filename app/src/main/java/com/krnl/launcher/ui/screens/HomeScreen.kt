@@ -15,24 +15,30 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.krnl.launcher.data.model.AppEntry
-import com.krnl.launcher.domain.PlayerMode
 import com.krnl.launcher.domain.StageState
 import com.krnl.launcher.ui.LauncherUiState
 import com.krnl.launcher.ui.components.DateTile
@@ -41,7 +47,6 @@ import com.krnl.launcher.ui.components.NetTile
 import com.krnl.launcher.ui.components.PinTile
 import com.krnl.launcher.ui.components.RailTile
 import com.krnl.launcher.ui.components.SearchTile
-import com.krnl.launcher.ui.components.UsualTile
 import com.krnl.launcher.ui.components.VinylTile
 import com.krnl.launcher.ui.components.WellbeingTile
 import com.krnl.launcher.ui.components.spanWidth
@@ -71,6 +76,7 @@ fun HomeScreen(
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
     onMediaOpenPlayer: () -> Unit,
+    isVisible: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -114,11 +120,16 @@ fun HomeScreen(
         )
     }
 
+    val baseDensity = LocalDensity.current
+    val cappedDensity = remember(baseDensity) {
+        Density(baseDensity.density, baseDensity.fontScale.coerceAtMost(MAX_FONT_SCALE))
+    }
+
+    CompositionLocalProvider(LocalDensity provides cappedDensity) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .pointerInput(Unit) {
                 var totalDrag = 0f
                 detectVerticalDragGestures(
@@ -131,20 +142,25 @@ fun HomeScreen(
                         }
                     }
                 )
-            }
-            .padding(Gap)
+            },
+        contentAlignment = Alignment.TopCenter
     ) {
-        val w = maxWidth
-        val h = maxHeight
-        val colW = (w - Gap * 5) / 6
+        val w = minOf(maxWidth, MAX_CONTENT_WIDTH) - Gap * 2
+        val layout = HomeLayout.solve(width = w, height = maxHeight - Gap * 2)
+        val colW = layout.colW
         val stageW = spanWidth(colW, Gap, 4)
-        val flexible = h - StatusH - RailH - Gap * 5
-        val stageH = minOf(stageW, flexible * 0.42f)
-        val rest = flexible - stageH
-        val wellH = clampDp(rest * 0.52f, 150.dp, 240.dp)
-        val appRowH = (rest - wellH) / 2
+        val stageH = layout.stageH
+        val wellH = layout.wellH
+        val appRowH = layout.appRowH
+        val scroll = rememberScrollState()
 
-        Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
+        Column(
+            modifier = Modifier
+                .width(w + Gap * 2)
+                .then(if (layout.scrolls) Modifier.verticalScroll(scroll) else Modifier)
+                .padding(Gap),
+            verticalArrangement = Arrangement.spacedBy(Gap)
+        ) {
             Row(modifier = Modifier.height(StatusH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
                 if (state.settings.showNetworkSpeed) {
                     DateTile(dow, md, onClick = onTapDate, modifier = Modifier.width(spanWidth(colW, Gap, 3)).fillMaxHeight())
@@ -185,7 +201,7 @@ fun HomeScreen(
                         val mode = when {
                             state.stage == StageState.PLAYING -> DeckMode.PLAYING
                             media.hasActiveSession -> DeckMode.PAUSED_SESSION
-                            !media.hasPermission && state.settings.playerMode == PlayerMode.ALWAYS && state.settings.lastMediaAtMs == 0L -> DeckMode.NEEDS_ACCESS
+                            !media.hasPermission && state.settings.lastMediaAtMs == 0L -> DeckMode.NEEDS_ACCESS
                             else -> DeckMode.PAUSED_MEMORY
                         }
                         VinylTile(
@@ -208,6 +224,7 @@ fun HomeScreen(
                                 Haptics.tick(context, haptics)
                                 onMediaNext()
                             },
+                            animate = isVisible,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -221,7 +238,6 @@ fun HomeScreen(
             WellbeingTile(
                 wellbeing = state.wellbeing,
                 budgetMinutes = state.settings.dailyBudgetMinutes,
-                resistedToday = state.settings.resistedToday,
                 onOpen = {
                     Haptics.tick(context, haptics)
                     onOpenWellbeingDeck()
@@ -231,24 +247,13 @@ fun HomeScreen(
             )
 
             val two = spanWidth(colW, Gap, 2)
-            Row(modifier = Modifier.height(appRowH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
-                Pin(state.primaryPins[2], false, Modifier.width(two).fillMaxHeight())
-                Pin(state.primaryPins[3], false, Modifier.width(two).fillMaxHeight())
-                Pin(state.primaryPins[4], false, Modifier.weight(1f).fillMaxHeight())
-            }
-
-            Row(modifier = Modifier.height(appRowH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
-                UsualTile(
-                    apps = state.usualApps,
-                    labelFor = { it.displayLabel(aliases) },
-                    hour = state.wellbeing.currentHour,
-                    hasPermission = state.wellbeing.hasPermission,
-                    onLaunch = launch,
-                    onLongPress = longPress,
-                    onGrant = onGrantUsageAccess,
-                    modifier = Modifier.width(spanWidth(colW, Gap, 4)).fillMaxHeight()
-                )
-                Pin(state.primaryPins[5], false, Modifier.weight(1f).fillMaxHeight())
+            for (row in 0 until 2) {
+                Row(modifier = Modifier.height(appRowH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                    val base = 2 + row * 3
+                    Pin(state.primaryPins[base], false, Modifier.width(two).fillMaxHeight())
+                    Pin(state.primaryPins[base + 1], false, Modifier.width(two).fillMaxHeight())
+                    Pin(state.primaryPins[base + 2], false, Modifier.weight(1f).fillMaxHeight())
+                }
             }
 
             Row(modifier = Modifier.height(RailH).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Gap)) {
@@ -264,6 +269,53 @@ fun HomeScreen(
             }
         }
     }
+    }
 }
 
-private fun clampDp(v: Dp, lo: Dp, hi: Dp): Dp = if (v < lo) lo else if (v > hi) hi else v
+private const val MAX_FONT_SCALE = 1.3f
+private val MAX_CONTENT_WIDTH = 520.dp
+
+internal data class HomeLayout(
+    val colW: Dp,
+    val stageH: Dp,
+    val wellH: Dp,
+    val appRowH: Dp,
+    val scrolls: Boolean
+) {
+    companion object {
+        private val MinAppRow = 76.dp
+        private val MinWell = 132.dp
+        private val MinStage = 168.dp
+        private val MaxWell = 248.dp
+
+        fun solve(width: Dp, height: Dp): HomeLayout {
+            val colW = (width - Gap * 5) / 6
+            val stageW = spanWidth(colW, Gap, 4)
+            val flexible = height - StatusH - RailH - Gap * 5
+            val minNeeded = MinStage + MinWell + MinAppRow * 2
+            if (flexible < minNeeded) {
+                return HomeLayout(colW, minOf(stageW, 220.dp).coerceAtLeast(MinStage), 196.dp, 96.dp, scrolls = true)
+            }
+            var stageH = minOf(stageW, flexible * 0.42f).coerceAtLeast(MinStage)
+            var rest = flexible - stageH
+            var wellH = (rest * 0.52f).coerceIn(MinWell, MaxWell)
+            var appRowH = (rest - wellH) / 2
+            if (appRowH < MinAppRow) {
+                wellH = (rest - MinAppRow * 2).coerceAtLeast(MinWell)
+                appRowH = (rest - wellH) / 2
+            }
+            if (appRowH < MinAppRow) {
+                stageH = (flexible - MinWell - MinAppRow * 2).coerceAtLeast(MinStage)
+                rest = flexible - stageH
+                wellH = MinWell
+                appRowH = (rest - wellH) / 2
+            }
+            if (appRowH > 132.dp) {
+                val extra = (appRowH - 132.dp) * 2
+                appRowH = 132.dp
+                wellH = minOf(wellH + extra, MaxWell + 40.dp)
+            }
+            return HomeLayout(colW, stageH, wellH, appRowH, scrolls = false)
+        }
+    }
+}

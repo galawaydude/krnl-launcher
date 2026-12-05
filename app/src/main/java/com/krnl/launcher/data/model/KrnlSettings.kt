@@ -37,7 +37,6 @@ data class KrnlSettings(
     val hasInitializedDefaults: Boolean = false,
     val hiddenKeys: Set<String> = emptySet(),
     val guardedKeys: Set<String> = emptySet(),
-    val suggestionBlocklist: Set<String> = emptySet(),
     val aliases: Map<String, String> = emptyMap(),
     val hapticsEnabled: Boolean = true,
     val autoLaunchSingleMatch: Boolean = true,
@@ -55,7 +54,7 @@ data class KrnlSettings(
     val statsDate: String = ""
 ) {
     companion object {
-        const val MAX_PINS = 10
-        const val PRIMARY_PINS = 6
+        const val MAX_PINS = 12
+        const val PRIMARY_PINS = 8
     }
 }

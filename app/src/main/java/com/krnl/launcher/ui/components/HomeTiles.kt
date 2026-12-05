@@ -11,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -238,6 +239,7 @@ fun VinylTile(
     onPrev: () -> Unit,
     onCenter: () -> Unit,
     onNext: () -> Unit,
+    animate: Boolean,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalKrnlColors.current
@@ -251,8 +253,8 @@ fun VinylTile(
     var platter by remember { mutableFloatStateOf(0f) }
     var phase by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(playing) {
-        if (!playing) return@LaunchedEffect
+    LaunchedEffect(playing, animate) {
+        if (!playing || !animate) return@LaunchedEffect
         var last = 0L
         while (true) {
             withFrameNanos { t ->
@@ -315,7 +317,7 @@ fun VinylTile(
                     val barW = 3.dp.toPx()
                     val gap = (size.width - barW * 4) / 3f
                     for (i in 0 until 4) {
-                        val hFrac = if (playing) 0.3f + 0.7f * abs(sin(phase * (4.1f + i * 1.7f) + i * 1.3f)) else 0f
+                        val hFrac = if (playing && animate) 0.3f + 0.7f * abs(sin(phase * (4.1f + i * 1.7f) + i * 1.3f)) else 0f
                         val barH = maxOf(3.dp.toPx(), size.height * hFrac)
                         drawRect(
                             color = colors.accent,
@@ -463,7 +465,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDeck(
 fun WellbeingTile(
     wellbeing: DigitalWellbeingSnapshot,
     budgetMinutes: Int,
-    resistedToday: Int,
     onOpen: () -> Unit,
     onGrant: () -> Unit,
     modifier: Modifier = Modifier
@@ -471,34 +472,43 @@ fun WellbeingTile(
     val colors = LocalKrnlColors.current
     if (!wellbeing.hasPermission) {
         Tile(modifier = modifier, onClick = onGrant) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("SCREEN TIME", style = CaptionStyle, color = colors.textMuted)
-                Column {
-                    Text(
-                        text = "See where your day goes.",
-                        style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = (-0.4).sp),
-                        color = colors.textPrimary
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Hourly use, top apps, unlocks. Read from Android, never leaves this phone.",
-                        style = TextStyle(fontFamily = Sans, fontSize = 12.5.sp, lineHeight = 17.sp),
-                        color = colors.textSecondary
-                    )
-                }
-                Box(
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val compact = maxHeight < 170.dp
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .border(1.5.dp, colors.accent, RoundedCornerShape(2.dp)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxSize()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("ALLOW USAGE ACCESS", style = MonoSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp), color = colors.accent)
+                    Text("SCREEN TIME", style = CaptionStyle, color = colors.textMuted)
+                    Column {
+                        Text(
+                            text = "See where your day goes.",
+                            style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = if (compact) 18.sp else 22.sp, letterSpacing = (-0.4).sp),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!compact) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Read from Android's usage data. Never leaves this phone.",
+                                style = TextStyle(fontFamily = Sans, fontSize = 12.5.sp, lineHeight = 17.sp),
+                                color = colors.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp)
+                            .border(1.5.dp, colors.accent, RoundedCornerShape(2.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("ALLOW USAGE ACCESS", style = MonoSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp), color = colors.accent)
+                    }
                 }
             }
         }
@@ -506,247 +516,130 @@ fun WellbeingTile(
     }
 
     val total = wellbeing.totalScreenTimeMs
+    val budgetMs = budgetMinutes * 60_000L
     val ratio = BudgetMath.ratio(total, budgetMinutes)
-    val filled = BudgetMath.filledBlocks(total, budgetMinutes)
-    val over = ratio > 1f
-    val delta = BudgetMath.deltaLabel(total, wellbeing.avgSoFarMs)
+    val over = total > budgetMs
+    val delta = BudgetMath.deltaLabel(total, wellbeing.avgSoFarMs, wellbeing.historyDays)
     val top = wellbeing.topApps.take(3)
-    val other = (total - top.sumOf { it.durationMs }).coerceAtLeast(0L)
+    val restMs = wellbeing.topApps.drop(3).sumOf { it.durationMs }
+    val alphas = listOf(1f, 0.62f, 0.38f)
 
     Tile(modifier = modifier, onClick = onOpen) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 10.dp)
-        ) {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("SCREEN TIME", style = CaptionStyle, color = colors.textMuted)
-                    Spacer(Modifier.height(4.dp))
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val compact = maxHeight < 176.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 14.dp, end = 14.dp, top = 13.dp, bottom = 10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("SCREEN TIME", style = CaptionStyle, color = colors.textMuted, modifier = Modifier.weight(1f))
+                    Text(
+                        text = "${(ratio * 100).toInt()}% OF ${budgetLabel(budgetMinutes).uppercase(Locale.US)}",
+                        style = CaptionStyle.copy(letterSpacing = 1.2.sp),
+                        color = if (over) colors.danger else colors.textMuted
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 2.dp else 5.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                     Text(
                         text = formatDuration(total),
-                        style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 40.sp, letterSpacing = (-1.4).sp),
-                        color = colors.textPrimary
+                        style = TextStyle(
+                            fontFamily = Sans,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (compact) 30.sp else 38.sp,
+                            lineHeight = if (compact) 32.sp else 40.sp,
+                            letterSpacing = (-1.4).sp
+                        ),
+                        color = colors.textPrimary,
+                        maxLines = 1
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Canvas(modifier = Modifier.width(196.dp).height(5.dp)) {
-                        val gap = 3.dp.toPx()
-                        val blockW = (size.width - gap * 11) / 12f
-                        for (i in 0 until 12) {
-                            val c = when {
-                                over -> colors.danger
-                                i < filled -> colors.accent
-                                else -> colors.border
-                            }
-                            drawRect(c, topLeft = Offset(i * (blockW + gap), 0f), size = Size(blockW, size.height))
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(SpanStyle(color = if (over) colors.danger else colors.textSecondary)) {
-                                append("${(ratio * 100).toInt()}% of ${budgetLabel(budgetMinutes)} budget")
-                            }
-                            if (delta != null) {
-                                withStyle(SpanStyle(color = colors.textMuted)) { append("  ·  $delta") }
-                            }
-                        },
-                        style = MonoSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = wellbeing.unlockCount.toString(),
-                        style = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 28.sp),
-                        color = colors.textPrimary
-                    )
-                    Text("unlocks", style = MonoSmall, color = colors.textSecondary)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = resistedToday.toString(),
-                        style = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 20.sp),
-                        color = colors.accent
-                    )
-                    Text("paused", style = MonoSmall, color = colors.textSecondary)
-                }
-            }
-
-            if (top.isNotEmpty()) {
-                Spacer(Modifier.height(11.dp))
-                val alphas = listOf(1f, 0.62f, 0.38f)
-                Canvas(modifier = Modifier.fillMaxWidth().height(7.dp)) {
-                    val parts = top.map { it.durationMs } + other
-                    val sum = parts.sum().coerceAtLeast(1L).toFloat()
-                    val gap = 2.dp.toPx()
-                    val usable = size.width - gap * (parts.size - 1)
-                    var x = 0f
-                    parts.forEachIndexed { i, ms ->
-                        val w = usable * (ms / sum)
-                        if (w > 0f) {
-                            val c = if (i < top.size) colors.accent.copy(alpha = alphas[i]) else colors.border
-                            drawRect(c, topLeft = Offset(x, 0f), size = Size(w, size.height))
-                        }
-                        x += w + gap
-                    }
-                }
-                Spacer(Modifier.height(7.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    top.forEachIndexed { i, app ->
-                        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(7.dp).background(colors.accent.copy(alpha = alphas[i])))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = app.label,
-                                style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 11.5.sp),
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(shortMinutes(app.durationMs), style = MonoSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
-                        }
-                    }
-                    repeat(3 - top.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-
-            Spacer(Modifier.height(9.dp))
-            val hourly = wellbeing.hourlyMs
-            val nowHour = wellbeing.currentHour
-            Canvas(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                val gap = 2.dp.toPx()
-                val barW = (size.width - gap * 23) / 24f
-                val peak = (hourly.maxOrNull() ?: 0L).coerceAtLeast(15 * 60_000L).toFloat()
-                val minH = 2.dp.toPx()
-                for (i in 0 until 24) {
-                    val v = hourly.getOrElse(i) { 0L }
-                    val h = maxOf(minH, size.height * (v / peak))
-                    val c = when {
-                        i == nowHour -> colors.accent
-                        i < nowHour -> colors.textSecondary
-                        else -> colors.border
-                    }
-                    drawRect(
-                        color = c,
-                        topLeft = Offset(i * (barW + gap), size.height - h),
-                        size = Size(barW, h),
-                        alpha = if (i < nowHour) 0.85f else 1f
-                    )
-                }
-                drawLine(colors.border, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
-            }
-            Spacer(Modifier.height(3.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf("00", "06", "12", "18", "24").forEach {
-                    Text(it, style = MonoSmall.copy(fontSize = 9.sp), color = colors.textMuted)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun UsualTile(
-    apps: List<AppEntry>,
-    labelFor: (AppEntry) -> String,
-    hour: Int,
-    hasPermission: Boolean,
-    onLaunch: (AppEntry) -> Unit,
-    onLongPress: (AppEntry) -> Unit,
-    onGrant: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = LocalKrnlColors.current
-    Tile(modifier = modifier, onClick = if (!hasPermission) onGrant else null) {
-        Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 3.dp, end = 3.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("usually now", style = CaptionStyle.copy(letterSpacing = 1.4.sp), color = colors.textMuted)
-                Text(
-                    text = String.format(Locale.US, "%02d–%02dh", hour, (hour + 1) % 24),
-                    style = CaptionStyle.copy(letterSpacing = 1.sp),
-                    color = colors.textMuted
-                )
-            }
-            if (apps.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                    Text(
-                        text = if (hasPermission) "Learning your routine…" else "Learns your routine once usage access is on",
-                        style = TextStyle(fontFamily = Sans, fontSize = 12.sp, lineHeight = 16.sp),
-                        color = colors.textSecondary,
-                        modifier = Modifier.padding(horizontal = 3.dp)
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    for (i in 0 until 4) {
-                        val app = apps.getOrNull(i)
-                        UsualCell(
-                            app = app,
-                            label = app?.let(labelFor).orEmpty(),
-                            highlight = i == 0,
-                            onClick = { app?.let(onLaunch) },
-                            onLongClick = { app?.let(onLongPress) },
-                            modifier = Modifier.weight(1f).fillMaxHeight()
+                    Spacer(Modifier.weight(1f))
+                    if (delta != null) {
+                        Text(
+                            text = delta,
+                            style = MonoSmall,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 5.dp, start = 8.dp)
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun UsualCell(
-    app: AppEntry?,
-    label: String,
-    highlight: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier
-) {
-    val colors = LocalKrnlColors.current
-    val shape = RoundedCornerShape(2.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.surfaceElevated)
-            .then(if (app != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier)
-    ) {
-        if (app != null) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                AppGlyph(app = app, displayName = label, color = colors.textPrimary, size = 22.dp)
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    text = label,
-                    style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 10.5.sp),
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (highlight) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .background(colors.accent)
-                )
+                Spacer(Modifier.height(if (compact) 7.dp else 10.dp))
+                Canvas(modifier = Modifier.fillMaxWidth().height(8.dp)) {
+                    val parts = top.map { it.durationMs } + restMs
+                    val used = parts.sum()
+                    val scale = maxOf(used, budgetMs, 1L).toFloat()
+                    drawRect(colors.border, size = size)
+                    val gap = 2.dp.toPx()
+                    var x = 0f
+                    parts.forEachIndexed { i, ms ->
+                        if (ms <= 0L) return@forEachIndexed
+                        val w = (size.width * (ms / scale) - gap).coerceAtLeast(1.dp.toPx())
+                        val c = if (i < top.size) colors.accent.copy(alpha = alphas[i]) else colors.textMuted
+                        drawRect(c, topLeft = Offset(x, 0f), size = Size(minOf(w, size.width - x), size.height))
+                        x += w + gap
+                        if (x >= size.width) return@Canvas
+                    }
+                    if (used > budgetMs && budgetMs > 0L) {
+                        val bx = size.width * (budgetMs / scale)
+                        drawRect(colors.danger, topLeft = Offset(bx - 1.dp.toPx(), 0f), size = Size(2.dp.toPx(), size.height))
+                    }
+                }
+                if (!compact && top.isNotEmpty()) {
+                    Spacer(Modifier.height(7.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        top.forEachIndexed { i, app ->
+                            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(7.dp).background(colors.accent.copy(alpha = alphas[i])))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = app.label,
+                                    style = TextStyle(fontFamily = Sans, fontWeight = FontWeight.Medium, fontSize = 11.5.sp),
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(shortMinutes(app.durationMs), style = MonoSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
+                            }
+                        }
+                        repeat(3 - top.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                Spacer(Modifier.height(if (compact) 7.dp else 10.dp))
+                val hourly = wellbeing.hourlyMs
+                val nowHour = wellbeing.currentHour
+                Canvas(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    val gap = 2.dp.toPx()
+                    val barW = (size.width - gap * 23) / 24f
+                    val peak = (hourly.maxOrNull() ?: 0L).coerceAtLeast(15 * 60_000L).toFloat()
+                    val minH = 2.dp.toPx()
+                    for (i in 0 until 24) {
+                        val v = hourly.getOrElse(i) { 0L }
+                        val h = maxOf(minH, size.height * (v / peak).coerceAtMost(1f))
+                        val c = when {
+                            i == nowHour -> colors.accent
+                            i < nowHour -> colors.textSecondary
+                            else -> colors.border
+                        }
+                        drawRect(
+                            color = c,
+                            topLeft = Offset(i * (barW + gap), size.height - h),
+                            size = Size(barW, h),
+                            alpha = if (i < nowHour) 0.85f else 1f
+                        )
+                    }
+                }
+                if (!compact) {
+                    Spacer(Modifier.height(3.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        listOf("00", "06", "12", "18", "24").forEach {
+                            Text(it, style = MonoSmall.copy(fontSize = 9.sp), color = colors.textMuted)
+                        }
+                    }
+                }
             }
         }
     }

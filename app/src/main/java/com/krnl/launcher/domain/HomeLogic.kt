@@ -1,5 +1,9 @@
 package com.krnl.launcher.domain
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+
 enum class PlayerMode(val label: String) {
     AUTO("AUTO"),
     ALWAYS("ALWAYS"),
@@ -26,77 +30,108 @@ object StageResolver {
         if (mode == PlayerMode.NEVER) return StageState.APPS
         if (isPlaying) return StageState.PLAYING
         if (mode == PlayerMode.ALWAYS) return StageState.PAUSED
-        val recent = lastPlayedAtMs > 0L && nowMs - lastPlayedAtMs in 0..windowMs
+        val age = nowMs - lastPlayedAtMs
+        val recent = lastPlayedAtMs > 0L && age >= -60_000L && age <= windowMs
         return if (recent) StageState.PAUSED else StageState.APPS
     }
 }
 
-object UsualApps {
+object PinSlots {
 
-    fun rank(
-        histogram: Map<String, List<Int>>,
-        hour: Int,
-        exclude: Set<String> = emptySet(),
-        limit: Int = 4
-    ): List<String> {
-        val h = ((hour % 24) + 24) % 24
-        val prev = (h + 23) % 24
-        val next = (h + 1) % 24
-        return histogram.entries
-            .asSequence()
-            .filter { it.key !in exclude && it.value.size == 24 }
-            .map { (pkg, counts) ->
-                val score = counts[h] * 2 + counts[prev] + counts[next]
-                Triple(pkg, score, counts.sum())
-            }
-            .filter { it.second > 0 }
-            .sortedWith(compareByDescending<Triple<String, Int, Int>> { it.second }.thenByDescending { it.third }.thenBy { it.first })
-            .map { it.first }
-            .take(limit)
-            .toList()
+    const val EMPTY = "-"
+
+    fun normalize(slots: List<String>, max: Int): List<String> {
+        val seen = HashSet<String>()
+        val cleaned = slots.take(max).map { key ->
+            if (key == EMPTY || key.isBlank() || !seen.add(key)) EMPTY else key
+        }
+        return cleaned.dropLastWhile { it == EMPTY }
+    }
+
+    fun add(slots: List<String>, key: String, isInstalled: (String) -> Boolean, max: Int): List<String>? {
+        val current = normalize(slots, max)
+        if (key in current) return current
+        val free = current.indexOfFirst { it == EMPTY || !isInstalled(it) }
+        return when {
+            free >= 0 -> current.toMutableList().also { it[free] = key }
+            current.size < max -> current + key
+            else -> null
+        }
+    }
+
+    fun remove(slots: List<String>, key: String, max: Int): List<String> =
+        normalize(slots.map { if (it == key) EMPTY else it }, max)
+
+    fun move(slots: List<String>, key: String, delta: Int, max: Int): List<String> {
+        val current = normalize(slots, max).toMutableList()
+        val idx = current.indexOf(key)
+        if (idx < 0) return current
+        val target = (idx + delta).coerceIn(0, max - 1)
+        if (target == idx) return current
+        while (current.size <= target) current += EMPTY
+        val other = current[target]
+        current[target] = key
+        current[idx] = other
+        return normalize(current, max)
     }
 }
 
 object HourlyBuckets {
 
-    private const val HOUR_MS = 3_600_000L
-
-    fun add(buckets: LongArray, dayStartMs: Long, startMs: Long, endMs: Long) {
-        if (buckets.size != 24 || endMs <= startMs) return
-        val dayEnd = dayStartMs + 24 * HOUR_MS
+    fun add(buckets: LongArray, zone: ZoneId, dayStartMs: Long, dayEndMs: Long, startMs: Long, endMs: Long) {
+        if (buckets.size != 24) return
         var cursor = maxOf(startMs, dayStartMs)
-        val end = minOf(endMs, dayEnd)
+        val end = minOf(endMs, dayEndMs)
         while (cursor < end) {
-            val idx = ((cursor - dayStartMs) / HOUR_MS).toInt().coerceIn(0, 23)
-            val bucketEnd = dayStartMs + (idx + 1) * HOUR_MS
-            val sliceEnd = minOf(end, bucketEnd)
-            buckets[idx] += sliceEnd - cursor
+            val zdt = Instant.ofEpochMilli(cursor).atZone(zone)
+            val nextBoundary = zdt.truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant().toEpochMilli()
+            val sliceEnd = minOf(end, nextBoundary)
+            buckets[zdt.hour] += sliceEnd - cursor
             cursor = sliceEnd
         }
     }
 }
 
+object Intervals {
+
+    fun unionLength(intervals: List<Pair<Long, Long>>): Long {
+        if (intervals.isEmpty()) return 0L
+        val sorted = intervals.filter { it.second > it.first }.sortedBy { it.first }
+        var total = 0L
+        var curStart = Long.MIN_VALUE
+        var curEnd = Long.MIN_VALUE
+        for ((s, e) in sorted) {
+            if (s > curEnd) {
+                if (curEnd > curStart) total += curEnd - curStart
+                curStart = s
+                curEnd = e
+            } else if (e > curEnd) {
+                curEnd = e
+            }
+        }
+        if (curEnd > curStart) total += curEnd - curStart
+        return total
+    }
+}
+
 object BudgetMath {
+
+    const val MIN_HISTORY_DAYS = 3
 
     fun ratio(totalMs: Long, budgetMinutes: Int): Float {
         if (budgetMinutes <= 0) return 0f
         return (totalMs.toFloat() / (budgetMinutes * 60_000f)).coerceAtLeast(0f)
     }
 
-    fun filledBlocks(totalMs: Long, budgetMinutes: Int, blocks: Int = 12): Int {
-        val r = ratio(totalMs, budgetMinutes)
-        return (r * blocks).toInt().coerceIn(0, blocks)
-    }
-
-    fun deltaLabel(totalMs: Long, avgMs: Long): String? {
-        if (avgMs <= 0L) return null
+    fun deltaLabel(totalMs: Long, avgMs: Long, historyDays: Int): String? {
+        if (historyDays < MIN_HISTORY_DAYS || avgMs <= 0L) return null
         val diffMin = ((totalMs - avgMs) / 60_000L).toInt()
         return when {
-            diffMin == 0 -> "on avg"
-            diffMin > 0 -> "+${formatMinutes(diffMin)} vs avg"
-            else -> "−${formatMinutes(-diffMin)} vs avg"
+            diffMin == 0 -> "same as usual"
+            diffMin > 0 -> "+${formatMinutes(diffMin)} vs usual"
+            else -> "−${formatMinutes(-diffMin)} vs usual"
         }
     }
 
-    private fun formatMinutes(m: Int): String = if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
+    fun formatMinutes(m: Int): String = if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
 }

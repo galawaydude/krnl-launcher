@@ -1,6 +1,7 @@
 package com.krnl.launcher
 
 import android.graphics.Color
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -53,6 +54,13 @@ import kotlinx.coroutines.delay
 class MainActivity : ComponentActivity() {
 
     private val viewModel: LauncherViewModel by viewModels()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            viewModel.onHomePressed()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,7 +216,8 @@ private fun KrnlLauncherRoot(
             onMediaPrev = viewModel::mediaSkipPrevious,
             onMediaPlayPause = viewModel::mediaTogglePlayPause,
             onMediaNext = viewModel::mediaSkipNext,
-            onMediaOpenPlayer = viewModel::mediaOpenPlayer
+            onMediaOpenPlayer = viewModel::mediaOpenPlayer,
+            isVisible = isResumed && !showDrawer && !showSettings && !showWellbeingDeck
         )
 
         AnimatedVisibility(
@@ -265,8 +274,6 @@ private fun KrnlLauncherRoot(
                 onMovePin = { delta -> viewModel.movePin(actionApp, delta) },
                 onToggleGuarded = { viewModel.toggleGuarded(actionApp) },
                 onToggleHidden = { viewModel.toggleHidden(actionApp) },
-                isSuggestionBlocked = state.settings.suggestionBlocklist.contains(actionApp.packageName),
-                onToggleSuggestion = { viewModel.toggleSuggestionBlocked(actionApp) },
                 onSaveAlias = { alias -> viewModel.setAlias(actionApp, alias) },
                 onOpenInfo = { viewModel.openAppInfo(actionApp) },
                 onUninstall = { viewModel.requestUninstall(actionApp) }

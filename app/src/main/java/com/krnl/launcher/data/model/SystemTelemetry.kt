@@ -41,8 +41,7 @@ fun compactSpeed(bytesPerSec: Long): String {
     return when {
         b >= 1_048_576L * 100 -> "${b / 1_048_576L}M"
         b >= 1_048_576L -> String.format(Locale.US, "%.1fM", b / 1_048_576f)
-        b >= 1_024L -> "${b / 1_024L}K"
-        else -> "${b}B"
+        else -> "${b / 1_024L}K"
     }
 }
 
