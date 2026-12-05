@@ -1,6 +1,7 @@
 package com.krnl.launcher.data.model
 
 import androidx.compose.runtime.Immutable
+import java.util.Locale
 
 @Immutable
 data class SystemTelemetry(
@@ -12,11 +13,29 @@ data class SystemTelemetry(
     val freeStorageGb: Float = 0f,
     val totalStorageGb: Float = 1f,
     val uptimeFormatted: String = "00:00",
-    val kernelVersion: String = "linux"
+    val kernelVersion: String = "linux",
+    val rxBytesPerSec: Long = 0L,
+    val txBytesPerSec: Long = 0L
 ) {
     val ramRatio: Float
         get() = if (totalRamMb > 0L) (usedRamMb.toFloat() / totalRamMb.toFloat()).coerceIn(0f, 1f) else 0f
 
     val storageUsedRatio: Float
         get() = if (totalStorageGb > 0f) ((totalStorageGb - freeStorageGb) / totalStorageGb).coerceIn(0f, 1f) else 0f
+
+    val formattedDownSpeed: String
+        get() = formatSpeed(rxBytesPerSec)
+
+    val formattedUpSpeed: String
+        get() = formatSpeed(txBytesPerSec)
+}
+
+private fun formatSpeed(bytesPerSec: Long): String {
+    val b = bytesPerSec.coerceAtLeast(0L)
+    return when {
+        b >= 1_048_576L -> String.format(Locale.US, "%.1f MB/s", b / 1_048_576f)
+        b >= 1_024L -> String.format(Locale.US, "%d KB/s", b / 1_024L)
+        b > 0L -> "${b} B/s"
+        else -> "0 KB/s"
+    }
 }

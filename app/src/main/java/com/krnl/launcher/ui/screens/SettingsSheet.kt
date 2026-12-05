@@ -20,8 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,7 +30,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.data.model.KrnlThemeId
-import com.krnl.launcher.data.model.WallpaperPreset
 import com.krnl.launcher.ui.components.KrnlChipButton
 import com.krnl.launcher.ui.components.SectionHeader
 import com.krnl.launcher.ui.theme.LocalKrnlColors
@@ -43,21 +40,15 @@ import com.krnl.launcher.util.Haptics
 fun SettingsOverlay(
     settings: KrnlSettings,
     hasAudioPermission: Boolean,
+    hasUsagePermission: Boolean,
     onClose: () -> Unit,
     onSetDefaultLauncher: () -> Unit,
     onEnableAudioDeck: () -> Unit,
+    onEnableUsageAccess: () -> Unit,
     onSelectTheme: (KrnlThemeId) -> Unit,
-    onSelectWallpaperPreset: (WallpaperPreset) -> Unit,
-    onPickCustomWallpaper: () -> Unit,
-    onOpenWallhaven: () -> Unit,
-    onWallpaperScrimChange: (Float) -> Unit,
-    onToggleCrt: (Boolean) -> Unit,
-    onToggleGrid: (Boolean) -> Unit,
+    onToggleNetworkSpeed: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleAutoLaunch: (Boolean) -> Unit,
-    onToggleSeconds: (Boolean) -> Unit,
-    onToggle24Hour: (Boolean) -> Unit,
-    onToggleIndexNumbers: (Boolean) -> Unit,
     onSetGuardDelay: (Int) -> Unit
 ) {
     val colors = LocalKrnlColors.current
@@ -73,19 +64,18 @@ fun SettingsOverlay(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "// CFG.00  KRNL SETTINGS",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = colors.accent
+                text = "Settings",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary
             )
             KrnlChipButton(
-                label = "DONE [×]",
+                label = "DONE",
                 onClick = {
                     Haptics.tick(context, haptics)
                     onClose()
@@ -113,11 +103,16 @@ fun SettingsOverlay(
                     modifier = Modifier.fillMaxWidth()
                 )
                 KrnlChipButton(
-                    label = if (hasAudioPermission) {
-                        "NOW PLAYING AUDIO DECK [ACTIVE]"
-                    } else {
-                        "ENABLE NOW PLAYING AUDIO DECK"
+                    label = if (hasUsagePermission) "DIGITAL WELLBEING · ACTIVE" else "ENABLE SCREEN TIME (USAGE ACCESS)",
+                    highlighted = !hasUsagePermission,
+                    onClick = {
+                        Haptics.click(context, haptics)
+                        onEnableUsageAccess()
                     },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                KrnlChipButton(
+                    label = if (hasAudioPermission) "AUDIO DECK · ACTIVE" else "ENABLE SPINNING AUDIO DECK",
                     highlighted = !hasAudioPermission,
                     onClick = {
                         Haptics.click(context, haptics)
@@ -127,130 +122,22 @@ fun SettingsOverlay(
                 )
             }
 
-            // Anime Wallpaper & Backdrop Studio
-            SectionHeader(tag = "WALLPAPER", title = "ANIME BACKDROPS")
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                WallpaperPreset.entries.forEach { preset ->
-                    val selected = settings.wallpaperPreset == preset
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(colors.surface)
-                            .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) colors.accent else colors.border,
-                                shape = RoundedCornerShape(3.dp)
-                            )
-                            .clickable {
-                                Haptics.click(context, haptics)
-                                if (preset == WallpaperPreset.CUSTOM && settings.customWallpaperUri.isBlank()) {
-                                    onPickCustomWallpaper()
-                                } else {
-                                    onSelectWallpaperPreset(preset)
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = preset.displayName,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (selected) colors.accent else colors.textPrimary
-                            )
-                            Text(
-                                text = preset.subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textMuted
-                            )
-                        }
-                        if (selected) {
-                            Text(
-                                text = "[ON]",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = colors.accent
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    KrnlChipButton(
-                        label = "PICK FROM GALLERY",
-                        highlighted = true,
-                        onClick = {
-                            Haptics.click(context, haptics)
-                            onPickCustomWallpaper()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    KrnlChipButton(
-                        label = "WALLHAVEN ANIME ↗",
-                        onClick = {
-                            Haptics.tick(context, haptics)
-                            onOpenWallhaven()
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                if (settings.wallpaperPreset != WallpaperPreset.NONE) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(colors.surface)
-                            .border(1.dp, colors.border, RoundedCornerShape(3.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "HUD DIMMER / LEGIBILITY",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "${(settings.wallpaperScrimAlpha * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.accent
-                            )
-                        }
-                        Slider(
-                            value = settings.wallpaperScrimAlpha,
-                            onValueChange = onWallpaperScrimChange,
-                            valueRange = 0.25f..0.90f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = colors.accent,
-                                activeTrackColor = colors.accent,
-                                inactiveTrackColor = colors.borderStrong
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Theme Picker (10 Legendary Linux/Cyberdeck Palettes)
-            SectionHeader(tag = "VISUAL", title = "COLOR PALETTES (${KrnlThemeId.entries.size})")
+            // Theme Colorways
+            SectionHeader(tag = "COLORWAYS", title = "${KrnlThemeId.entries.size} MATTE FINISHES")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 KrnlThemeId.entries.forEach { theme ->
                     val preview = paletteFor(theme)
                     val selected = settings.themeId == theme
+                    val shape = RoundedCornerShape(14.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(shape)
                             .background(colors.surface)
                             .border(
                                 width = if (selected) 1.5.dp else 1.dp,
                                 color = if (selected) colors.accent else colors.border,
-                                shape = RoundedCornerShape(3.dp)
+                                shape = shape
                             )
                             .clickable {
                                 Haptics.click(context, haptics)
@@ -261,13 +148,14 @@ fun SettingsOverlay(
                     ) {
                         Row(
                             modifier = Modifier
-                                .border(1.dp, preview.borderStrong, RoundedCornerShape(2.dp))
-                                .background(preview.bg, RoundedCornerShape(2.dp))
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, preview.borderStrong, RoundedCornerShape(8.dp))
+                                .background(preview.bg)
+                                .padding(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Box(Modifier.size(12.dp).background(preview.accent))
-                            Box(Modifier.size(12.dp).background(preview.textPrimary))
+                            Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(preview.accent))
+                            Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(preview.textPrimary))
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -284,7 +172,7 @@ fun SettingsOverlay(
                         }
                         if (selected) {
                             Text(
-                                text = "[ON]",
+                                text = "ACTIVE",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = colors.accent
                             )
@@ -293,61 +181,20 @@ fun SettingsOverlay(
                 }
             }
 
-            // Display & Atmosphere
-            SectionHeader(tag = "DISPLAY", title = "ATMOSPHERE & CLOCK")
+            // Behavior & Focus
+            SectionHeader(tag = "BEHAVIOR", title = "INTERACTION & SHIELD")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingToggleRow(
-                    title = "CRT SCANLINES",
-                    subtitle = "Ultra-subtle retro display filter",
-                    checked = settings.crtScanlines,
+                    title = "Live Network Speed",
+                    subtitle = "Show ↓ / ↑ transfer rate in top header",
+                    checked = settings.showNetworkSpeed,
                     onToggle = {
                         Haptics.tick(context, haptics)
-                        onToggleCrt(!settings.crtScanlines)
+                        onToggleNetworkSpeed(!settings.showNetworkSpeed)
                     }
                 )
                 SettingToggleRow(
-                    title = "ARCHITECTURAL DOT GRID",
-                    subtitle = "Subtle cyberdeck coordinate backdrop",
-                    checked = settings.showGridOverlay,
-                    onToggle = {
-                        Haptics.tick(context, haptics)
-                        onToggleGrid(!settings.showGridOverlay)
-                    }
-                )
-                SettingToggleRow(
-                    title = "PIN INDEX NUMBERS",
-                    subtitle = "Show 01..08 prefixes on pinned dock",
-                    checked = settings.showIndexNumbers,
-                    onToggle = {
-                        Haptics.tick(context, haptics)
-                        onToggleIndexNumbers(!settings.showIndexNumbers)
-                    }
-                )
-                SettingToggleRow(
-                    title = "24-HOUR CLOCK",
-                    subtitle = "ISO 24h time vs 12h AM/PM",
-                    checked = settings.use24Hour,
-                    onToggle = {
-                        Haptics.tick(context, haptics)
-                        onToggle24Hour(!settings.use24Hour)
-                    }
-                )
-                SettingToggleRow(
-                    title = "SHOW SECONDS",
-                    subtitle = "Display live :SS precision clock",
-                    checked = settings.showSeconds,
-                    onToggle = {
-                        Haptics.tick(context, haptics)
-                        onToggleSeconds(!settings.showSeconds)
-                    }
-                )
-            }
-
-            // Behavior & Distraction Shield
-            SectionHeader(tag = "SHIELD", title = "INTERACTION & FOCUS")
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingToggleRow(
-                    title = "AUTO-LAUNCH SINGLE MATCH",
+                    title = "Auto-Launch Single Match",
                     subtitle = "Open immediately when 1 app matches search",
                     checked = settings.autoLaunchSingleMatch,
                     onToggle = {
@@ -356,8 +203,8 @@ fun SettingsOverlay(
                     }
                 )
                 SettingToggleRow(
-                    title = "TACTILE HAPTICS",
-                    subtitle = "Crisp mechanical tick on interactions",
+                    title = "Tactile Haptics",
+                    subtitle = "Subtle mechanical feedback on taps",
                     checked = settings.hapticsEnabled,
                     onToggle = {
                         Haptics.tick(context, !settings.hapticsEnabled)
@@ -365,23 +212,24 @@ fun SettingsOverlay(
                     }
                 )
 
+                val cardShape = RoundedCornerShape(14.dp)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(cardShape)
                         .background(colors.surface)
-                        .border(1.dp, colors.border, RoundedCornerShape(3.dp))
-                        .padding(12.dp)
+                        .border(1.dp, colors.border, cardShape)
+                        .padding(14.dp)
                 ) {
                     Text(
-                        text = "MINDFUL PAUSE DURATION",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Mindful Pause Duration",
+                        style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "Countdown before launching guarded apps",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Breathing countdown before opening guarded apps",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = colors.textMuted
                     )
                     Spacer(Modifier.height(10.dp))
@@ -404,28 +252,27 @@ fun SettingsOverlay(
                 }
             }
 
-            // Privacy Guarantee Card
+            // Privacy Card
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(colors.surface)
-                    .border(1.dp, colors.border, RoundedCornerShape(3.dp))
-                    .padding(12.dp)
+                    .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                    .padding(14.dp)
             ) {
                 Text(
-                    text = "// PRIVACY MANIFEST",
+                    text = "100% OFFLINE",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.accent
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "KRNL requests ZERO network permissions. No telemetry, no cloud sync, no ads. Everything stays on your device.",
+                    text = "KRNL requests zero network permissions. No telemetry, no cloud sync, no ads. All wellbeing & usage data stays strictly on your device.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary
                 )
             }
-
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -439,32 +286,25 @@ private fun SettingToggleRow(
     onToggle: () -> Unit
 ) {
     val colors = LocalKrnlColors.current
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(3.dp))
+            .clip(shape)
             .background(colors.surface)
-            .border(1.dp, if (checked) colors.borderStrong else colors.border, RoundedCornerShape(3.dp))
+            .border(1.dp, if (checked) colors.borderStrong else colors.border, shape)
             .clickable(onClick = onToggle)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textPrimary
-            )
+            Text(text = title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted
-            )
+            Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            text = if (checked) "[ ON ]" else "[OFF]",
+            text = if (checked) "ON" else "OFF",
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
             color = if (checked) colors.accent else colors.textMuted
         )

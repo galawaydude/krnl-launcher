@@ -1,15 +1,12 @@
 package com.krnl.launcher
 
-import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -35,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -45,8 +41,6 @@ import com.krnl.launcher.ui.LauncherNavEvent
 import com.krnl.launcher.ui.LauncherViewModel
 import com.krnl.launcher.ui.components.AppActionOverlay
 import com.krnl.launcher.ui.components.GuardedPauseOverlay
-import com.krnl.launcher.ui.components.RetroAtmosphereLayer
-import com.krnl.launcher.ui.components.WallpaperBackdrop
 import com.krnl.launcher.ui.screens.AppDrawerScreen
 import com.krnl.launcher.ui.screens.HomeScreen
 import com.krnl.launcher.ui.screens.SettingsOverlay
@@ -101,7 +95,6 @@ private fun KrnlLauncherRoot(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = LocalKrnlColors.current
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var showDrawer by remember { mutableStateOf(false) }
@@ -110,22 +103,6 @@ private fun KrnlLauncherRoot(
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var isResumed by remember { mutableStateOf(true) }
 
-    // Permission-free persistent gallery/Wallhaven wallpaper picker
-    val wallpaperPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            viewModel.setCustomWallpaperUri(uri.toString())
-        }
-    }
-
-    // Refresh telemetry, wellbeing & media sessions on resume & periodically only while visible
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -143,9 +120,20 @@ private fun KrnlLauncherRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Lightweight 2s Omarchy-style network speed ticker (only while Home is visible)
+    LaunchedEffect(isResumed, state.settings.showNetworkSpeed) {
+        if (isResumed && state.settings.showNetworkSpeed) {
+            while (isResumed) {
+                delay(2_000L)
+                viewModel.refreshNetworkSpeed()
+            }
+        }
+    }
+
+    // Periodic wellbeing/telemetry refresh while visible
     LaunchedEffect(isResumed) {
         while (isResumed) {
-            delay(20_000L)
+            delay(25_000L)
             viewModel.refreshTelemetry()
         }
     }
@@ -201,20 +189,7 @@ private fun KrnlLauncherRoot(
             .fillMaxSize()
             .background(colors.bg)
     ) {
-        // Native Anime / Custom Wallpaper Backdrop with Legibility Scrim
-        WallpaperBackdrop(
-            preset = state.settings.wallpaperPreset,
-            customUri = state.settings.customWallpaperUri,
-            scrimAlpha = state.settings.wallpaperScrimAlpha
-        )
-
-        // Subtle architectural grid & optional CRT scanline texture
-        RetroAtmosphereLayer(
-            showGrid = state.settings.showGridOverlay,
-            showScanlines = state.settings.crtScanlines
-        )
-
-        // Single, Unified Main Home Screen (No Multi-Page Bloat)
+        // Single, Unified Calm Hardware Home Screen
         HomeScreen(
             state = state,
             onLaunchApp = viewModel::requestLaunch,
@@ -223,15 +198,16 @@ private fun KrnlLauncherRoot(
             onOpenWellbeingDeck = { showWellbeingDeck = true },
             onGrantUsageAccess = viewModel::openUsageAccessSettings,
             onOpenSettings = { showSettings = true },
-            onTapClock = viewModel::openClock,
             onTapDate = viewModel::openCalendar,
+            onStartQuickFocus = { viewModel.startFocusSession(25) },
+            onStopFocus = viewModel::stopFocusSession,
             onMediaPrev = viewModel::mediaSkipPrevious,
             onMediaPlayPause = viewModel::mediaTogglePlayPause,
             onMediaNext = viewModel::mediaSkipNext,
             onMediaOpenPlayer = viewModel::mediaOpenActivePlayer
         )
 
-        // Slide-up App Launcher Overlay (BIN // APPS)
+        // Slide-up App Launcher Overlay
         AnimatedVisibility(
             visible = showDrawer,
             enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
@@ -256,7 +232,7 @@ private fun KrnlLauncherRoot(
             )
         }
 
-        // Full Digital Wellbeing & Focus Console Overlay
+        // Full Digital Wellbeing & Focus Overlay
         AnimatedVisibility(
             visible = showWellbeingDeck,
             enter = fadeIn(),
@@ -270,10 +246,6 @@ private fun KrnlLauncherRoot(
                 onStartFocus = viewModel::startFocusSession,
                 onStopFocus = viewModel::stopFocusSession,
                 onGrantUsageAccess = viewModel::openUsageAccessSettings,
-                onMediaPrev = viewModel::mediaSkipPrevious,
-                onMediaPlayPause = viewModel::mediaTogglePlayPause,
-                onMediaNext = viewModel::mediaSkipNext,
-                onMediaOpenPlayer = viewModel::mediaOpenActivePlayer,
                 onEnableAudioDeck = viewModel::openNotificationAccessSettings,
                 onOpenSettings = {
                     showWellbeingDeck = false
@@ -312,7 +284,7 @@ private fun KrnlLauncherRoot(
             )
         }
 
-        // Full Settings Overlay
+        // Settings Overlay
         AnimatedVisibility(
             visible = showSettings,
             enter = fadeIn(),
@@ -321,26 +293,20 @@ private fun KrnlLauncherRoot(
             SettingsOverlay(
                 settings = state.settings,
                 hasAudioPermission = state.media.hasPermission,
+                hasUsagePermission = state.wellbeing.hasPermission,
                 onClose = { showSettings = false },
                 onSetDefaultLauncher = viewModel::openDefaultHomeSettings,
                 onEnableAudioDeck = viewModel::openNotificationAccessSettings,
+                onEnableUsageAccess = viewModel::openUsageAccessSettings,
                 onSelectTheme = viewModel::setTheme,
-                onSelectWallpaperPreset = viewModel::setWallpaperPreset,
-                onPickCustomWallpaper = { wallpaperPicker.launch(arrayOf("image/*")) },
-                onOpenWallhaven = viewModel::openWallhavenAnime,
-                onWallpaperScrimChange = viewModel::setWallpaperScrimAlpha,
-                onToggleCrt = viewModel::setCrtScanlines,
-                onToggleGrid = viewModel::setGridOverlay,
+                onToggleNetworkSpeed = viewModel::setShowNetworkSpeed,
                 onToggleHaptics = viewModel::setHaptics,
                 onToggleAutoLaunch = viewModel::setAutoLaunchSingleMatch,
-                onToggleSeconds = viewModel::setShowSeconds,
-                onToggle24Hour = viewModel::setUse24Hour,
-                onToggleIndexNumbers = viewModel::setShowIndexNumbers,
                 onSetGuardDelay = viewModel::setGuardDelaySeconds
             )
         }
 
-        // Terminal Status Toast Banner
+        // Quiet Status Toast
         AnimatedVisibility(
             visible = toastMessage != null,
             enter = fadeIn(),
@@ -348,18 +314,18 @@ private fun KrnlLauncherRoot(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 72.dp)
+                .padding(horizontal = 24.dp, vertical = 78.dp)
         ) {
             val msg = toastMessage.orEmpty()
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(colors.surfaceElevated)
-                    .border(1.dp, colors.accent, RoundedCornerShape(3.dp))
-                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                    .border(1.dp, colors.accent, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 Text(
-                    text = "[KRNL] $msg",
+                    text = msg,
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.accent
                 )

@@ -32,17 +32,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.krnl.launcher.ui.LauncherUiState
 import com.krnl.launcher.ui.components.KrnlChipButton
-import com.krnl.launcher.ui.components.NowPlayingDeck
 import com.krnl.launcher.ui.components.SectionHeader
 import com.krnl.launcher.ui.components.SegmentedBar
 import com.krnl.launcher.ui.theme.LocalKrnlColors
 import com.krnl.launcher.util.Haptics
 import java.util.Locale
 
-/**
- * Full Digital Wellbeing, Deep Focus, Scratchpad & System Telemetry Console overlay.
- * Opened from the main screen's Digital Wellbeing window or [FOCUS] status button.
- */
 @Composable
 fun SystemDeckScreen(
     state: LauncherUiState,
@@ -52,10 +47,6 @@ fun SystemDeckScreen(
     onStartFocus: (Int) -> Unit,
     onStopFocus: () -> Unit,
     onGrantUsageAccess: () -> Unit,
-    onMediaPrev: () -> Unit,
-    onMediaPlayPause: () -> Unit,
-    onMediaNext: () -> Unit,
-    onMediaOpenPlayer: () -> Unit,
     onEnableAudioDeck: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -64,29 +55,29 @@ fun SystemDeckScreen(
     val context = LocalContext.current
     val haptics = state.settings.hapticsEnabled
     val scrollState = rememberScrollState()
+    val cardShape = RoundedCornerShape(16.dp)
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bg.copy(alpha = 0.96f))
+            .background(colors.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
-        // Top Close Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "// SYS.00  WELLBEING & FOCUS",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = colors.accent
+                text = "Wellbeing & Focus",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.textPrimary
             )
             KrnlChipButton(
-                label = "HOME [×]",
+                label = "CLOSE",
                 onClick = {
                     Haptics.tick(context, haptics)
                     onClose()
@@ -94,26 +85,26 @@ fun SystemDeckScreen(
             )
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(scrollState),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Module 1: Full App-wise Digital Wellbeing Breakdown
+            // App-wise Screen Time Breakdown
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(cardShape)
                     .background(colors.surface)
-                    .border(1.dp, colors.borderStrong, RoundedCornerShape(3.dp))
-                    .padding(14.dp)
+                    .border(1.dp, colors.border, cardShape)
+                    .padding(16.dp)
             ) {
                 SectionHeader(
-                    tag = "WELLBEING.01",
-                    title = "APP-WISE SCREEN TIME",
+                    tag = "WELLBEING",
+                    title = "TODAY",
                     trailing = if (state.wellbeing.hasPermission) state.wellbeing.formattedTotal else "OFF",
                     activeLed = state.wellbeing.hasPermission
                 )
@@ -121,13 +112,13 @@ fun SystemDeckScreen(
 
                 if (!state.wellbeing.hasPermission) {
                     Text(
-                        text = "Grant Usage Access so KRNL can display your real screen time and per-app usage breakdown offline.",
+                        text = "Grant Usage Access to view your daily screen time and per-app breakdown completely offline.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary
                     )
                     Spacer(Modifier.height(10.dp))
                     KrnlChipButton(
-                        label = "GRANT USAGE ACCESS",
+                        label = "ENABLE USAGE ACCESS",
                         highlighted = true,
                         onClick = {
                             Haptics.click(context, haptics)
@@ -163,7 +154,7 @@ fun SystemDeckScreen(
                     if (state.wellbeing.topApps.isNotEmpty()) {
                         Spacer(Modifier.height(14.dp))
                         val maxMs = state.wellbeing.topApps.first().durationMs.coerceAtLeast(1L)
-                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             state.wellbeing.topApps.forEach { app ->
                                 val ratio = (app.durationMs.toFloat() / maxMs.toFloat()).coerceIn(0.06f, 1f)
                                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -172,8 +163,8 @@ fun SystemDeckScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = app.label.uppercase(Locale.US),
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = app.label,
+                                            style = MaterialTheme.typography.bodyMedium,
                                             color = colors.textPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -186,8 +177,8 @@ fun SystemDeckScreen(
                                             color = colors.accent
                                         )
                                     }
-                                    Spacer(Modifier.height(4.dp))
-                                    SegmentedBar(progress = ratio, segments = 24, height = 5.dp)
+                                    Spacer(Modifier.height(5.dp))
+                                    SegmentedBar(progress = ratio, segments = 24, height = 4.dp)
                                 }
                             }
                         }
@@ -195,22 +186,22 @@ fun SystemDeckScreen(
                 }
             }
 
-            // Module 2: Deep Focus Pomodoro Engine
+            // Deep Focus Pomodoro Timer
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(cardShape)
                     .background(colors.surface)
                     .border(
                         1.dp,
                         if (state.focusSession.isActive) colors.accent else colors.border,
-                        RoundedCornerShape(3.dp)
+                        cardShape
                     )
-                    .padding(14.dp)
+                    .padding(16.dp)
             ) {
                 SectionHeader(
-                    tag = "FOCUS.02",
-                    title = "DEEP WORK TIMER",
+                    tag = "FOCUS",
+                    title = "DEEP WORK",
                     trailing = if (state.focusSession.isActive) "LOCKED" else "${state.settings.focusSessionsToday} DONE",
                     activeLed = state.focusSession.isActive
                 )
@@ -219,24 +210,24 @@ fun SystemDeckScreen(
                 if (state.focusSession.isActive) {
                     Text(
                         text = state.focusSession.formattedRemaining,
-                        style = MaterialTheme.typography.displayLarge,
+                        style = MaterialTheme.typography.headlineMedium,
                         color = colors.accent
                     )
                     Spacer(Modifier.height(8.dp))
                     SegmentedBar(
                         progress = state.focusSession.progress,
                         segments = 24,
-                        height = 8.dp
+                        height = 6.dp
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Non-pinned apps require mindful pause until timer ends.",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Non-pinned apps require a breathing pause while active.",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary
                     )
                     Spacer(Modifier.height(12.dp))
                     KrnlChipButton(
-                        label = "ABORT SESSION",
+                        label = "STOP FOCUS",
                         danger = true,
                         onClick = {
                             Haptics.heavy(context, haptics)
@@ -246,7 +237,7 @@ fun SystemDeckScreen(
                     )
                 } else {
                     Text(
-                        text = "Arm a focus lock. Unpinned apps get intercepted with a breathing pause.",
+                        text = "Start a calm deep work session. Unpinned apps get intercepted with a mindful pause.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary
                     )
@@ -270,29 +261,20 @@ fun SystemDeckScreen(
                 }
             }
 
-            // Module 3: Audio Deck (Now Playing or 1-tap enable)
-            if (state.media.hasActiveSession) {
-                NowPlayingDeck(
-                    media = state.media,
-                    hapticsEnabled = haptics,
-                    onPrev = onMediaPrev,
-                    onPlayPause = onMediaPlayPause,
-                    onNext = onMediaNext,
-                    onOpenPlayer = onMediaOpenPlayer
-                )
-            } else if (!state.media.hasPermission) {
+            // Audio Deck Setup (if not yet enabled)
+            if (!state.media.hasPermission) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(cardShape)
                         .background(colors.surface)
-                        .border(1.dp, colors.border, RoundedCornerShape(3.dp))
-                        .padding(14.dp)
+                        .border(1.dp, colors.border, cardShape)
+                        .padding(16.dp)
                 ) {
-                    SectionHeader(tag = "AUDIO.03", title = "NOW PLAYING DECK", trailing = "OFF")
+                    SectionHeader(tag = "AUDIO", title = "SPINNING DECK", trailing = "SETUP")
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Enable Notification Access to display live track controls & equalizer bars when music plays.",
+                        text = "Enable Notification Access so the square Home deck comes alive with a spinning disc & controls whenever music plays.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary
                     )
@@ -309,31 +291,28 @@ fun SystemDeckScreen(
                 }
             }
 
-            // Module 4: Quick Scratchpad (~/notes.md)
+            // Scratchpad
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(cardShape)
                     .background(colors.surface)
-                    .border(1.dp, colors.border, RoundedCornerShape(3.dp))
-                    .padding(14.dp)
+                    .border(1.dp, colors.border, cardShape)
+                    .padding(16.dp)
             ) {
-                SectionHeader(
-                    tag = "MEM.04",
-                    title = "~/NOTES.MD",
-                    trailing = "${scratchpad.length}B"
-                )
+                SectionHeader(tag = "NOTES", title = "QUICK CAPTURE", trailing = "${scratchpad.length}B")
                 Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(colors.bg, RoundedCornerShape(2.dp))
-                        .border(1.dp, colors.border, RoundedCornerShape(2.dp))
-                        .padding(10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.bg)
+                        .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                        .padding(12.dp)
                 ) {
                     if (scratchpad.isEmpty()) {
                         Text(
-                            text = "# Quick capture...\n- Jot down thoughts without opening distracting apps.",
+                            text = "Capture a quick thought without opening distracting apps...",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textMuted
                         )
@@ -350,34 +329,17 @@ fun SystemDeckScreen(
                 }
             }
 
-            // Module 5: Linux-style Hardware Telemetry (htop)
+            // Compact System Telemetry
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(cardShape)
                     .background(colors.surface)
-                    .border(1.dp, colors.border, RoundedCornerShape(3.dp))
-                    .padding(14.dp)
+                    .border(1.dp, colors.border, cardShape)
+                    .padding(16.dp)
             ) {
-                SectionHeader(
-                    tag = "HTOP.05",
-                    title = "SYS TELEMETRY",
-                    trailing = "KRNL ${state.telemetry.kernelVersion}"
-                )
+                SectionHeader(tag = "SYSTEM", title = "TELEMETRY", trailing = "KRNL ${state.telemetry.kernelVersion}")
                 Spacer(Modifier.height(12.dp))
-
-                TelemetryRow(
-                    label = "BAT",
-                    value = String.format(
-                        Locale.US,
-                        "%d%% %s // %.1f°C",
-                        state.telemetry.batteryPercent,
-                        if (state.telemetry.isCharging) "CHG" else "DIS",
-                        state.telemetry.batteryTempC
-                    ),
-                    ratio = state.telemetry.batteryPercent / 100f
-                )
-                Spacer(Modifier.height(10.dp))
                 TelemetryRow(
                     label = "RAM",
                     value = "${state.telemetry.usedRamMb} / ${state.telemetry.totalRamMb} MB",
@@ -385,10 +347,10 @@ fun SystemDeckScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 TelemetryRow(
-                    label = "DISK",
+                    label = "STORAGE",
                     value = String.format(
                         Locale.US,
-                        "%.1f GB FREE / %.0f GB",
+                        "%.1f GB free / %.0f GB",
                         state.telemetry.freeStorageGb,
                         state.telemetry.totalStorageGb
                     ),
@@ -399,28 +361,19 @@ fun SystemDeckScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "UPTIME",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textMuted
-                    )
-                    Text(
-                        text = state.telemetry.uptimeFormatted,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textPrimary
-                    )
+                    Text(text = "UPTIME", style = MaterialTheme.typography.labelSmall, color = colors.textMuted)
+                    Text(text = state.telemetry.uptimeFormatted, style = MaterialTheme.typography.labelSmall, color = colors.textPrimary)
                 }
             }
 
             KrnlChipButton(
-                label = "OPEN KRNL CONFIGURATION [CFG]",
+                label = "OPEN SETTINGS",
                 onClick = {
                     Haptics.tick(context, haptics)
                     onOpenSettings()
                 },
                 modifier = Modifier.fillMaxWidth()
             )
-
             Spacer(Modifier.height(12.dp))
         }
     }
@@ -436,9 +389,9 @@ private fun StatCell(
     val colors = LocalKrnlColors.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(2.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(colors.bg)
-            .border(1.dp, if (highlight) colors.accent else colors.border, RoundedCornerShape(2.dp))
+            .border(1.dp, if (highlight) colors.accent else colors.border, RoundedCornerShape(10.dp))
             .padding(vertical = 10.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -458,33 +411,14 @@ private fun StatCell(
 }
 
 @Composable
-private fun TelemetryRow(
-    label: String,
-    value: String,
-    ratio: Float
-) {
+private fun TelemetryRow(label: String, value: String, ratio: Float) {
     val colors = LocalKrnlColors.current
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.accent
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textSecondary
-            )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(text = label, style = MaterialTheme.typography.labelSmall, color = colors.accent)
+            Text(text = value, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary)
         }
         Spacer(Modifier.height(5.dp))
-        SegmentedBar(
-            progress = ratio,
-            segments = 24,
-            height = 6.dp
-        )
+        SegmentedBar(progress = ratio, segments = 24, height = 4.dp)
     }
 }

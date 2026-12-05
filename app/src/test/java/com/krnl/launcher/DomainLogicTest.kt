@@ -1,7 +1,6 @@
 package com.krnl.launcher
 
 import com.krnl.launcher.data.model.KrnlThemeId
-import com.krnl.launcher.data.model.WallpaperPreset
 import com.krnl.launcher.domain.CliResult
 import com.krnl.launcher.domain.CommandParser
 import com.krnl.launcher.domain.FuzzyMatcher
@@ -38,17 +37,16 @@ class DomainLogicTest {
     }
 
     @Test
-    fun commandParserRecognizesShellCommandsThemesAndWallpapers() {
+    fun commandParserRecognizesShellCommandsAndThemes() {
         val calc = CommandParser.parse("= 15 * 4")
         assertTrue(calc is CliResult.CalcOutput)
         assertEquals("60", (calc as CliResult.CalcOutput).formattedResult)
 
         assertEquals(CliResult.StartFocus(45), CommandParser.parse("> focus 45"))
         assertEquals(CliResult.SwitchTheme(KrnlThemeId.TOKYO_NIGHT), CommandParser.parse("> theme tokyo"))
-        assertEquals(CliResult.SwitchTheme(KrnlThemeId.TOKYO_NIGHT), CommandParser.parse("> theme tokyo night"))
+        assertEquals(CliResult.SwitchTheme(KrnlThemeId.BRAUN_STONE), CommandParser.parse("> theme braun"))
+        assertEquals(CliResult.SwitchTheme(KrnlThemeId.OBSIDIAN), CommandParser.parse("> theme obsidian"))
         assertEquals(CliResult.SwitchTheme(KrnlThemeId.DRACULA), CommandParser.parse("> theme dracula"))
-        assertEquals(CliResult.SwitchTheme(KrnlThemeId.CATPPUCCIN), CommandParser.parse("> theme catppuccin"))
-        assertEquals(CliResult.SwitchWallpaper(WallpaperPreset.TOKYO_RAIN), CommandParser.parse("> wp tokyo_rain"))
         assertEquals(CliResult.ToggleHiddenVault, CommandParser.parse("> hidden"))
         assertEquals(CliResult.None, CommandParser.parse("spotify"))
     }

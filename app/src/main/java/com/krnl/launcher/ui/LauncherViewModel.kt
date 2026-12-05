@@ -1,8 +1,6 @@
 package com.krnl.launcher.ui
 
 import android.app.Application
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,7 +9,6 @@ import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.data.model.KrnlThemeId
 import com.krnl.launcher.data.model.SystemTelemetry
-import com.krnl.launcher.data.model.WallpaperPreset
 import com.krnl.launcher.data.repository.DigitalWellbeingSnapshot
 import com.krnl.launcher.domain.CliResult
 import com.krnl.launcher.domain.CommandParser
@@ -127,7 +124,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val actionApp = values[9] as AppEntry?
 
         val appByKey = apps.associateBy { it.key }
-        val pinned = settings.pinnedKeys.mapNotNull { appByKey[it] }.take(6)
+        val pinned = settings.pinnedKeys.mapNotNull { appByKey[it] }.take(8)
         val cliResult = CommandParser.parse(query)
 
         val visibleApps = if (showHidden) {
@@ -204,6 +201,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         mediaRepo.refreshSessions()
     }
 
+    fun refreshNetworkSpeed() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (rx, tx) = telemetryRepo.sampleNetworkSpeed()
+            _telemetry.value = _telemetry.value.copy(rxBytesPerSec = rx, txBytesPerSec = tx)
+        }
+    }
+
     private fun refreshWellbeing(apps: List<AppEntry>) {
         viewModelScope.launch(Dispatchers.IO) {
             val labels = apps.associate { it.packageName to it.label }
@@ -249,24 +253,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             is CliResult.StartFocus -> {
                 startFocusSession(result.minutes)
                 _query.value = ""
-                _events.tryEmit(LauncherNavEvent.Toast("FOCUS ARMED // ${result.minutes}M"))
+                _events.tryEmit(LauncherNavEvent.Toast("Focus started · ${result.minutes}m"))
                 _events.tryEmit(LauncherNavEvent.CloseOverlays)
             }
             is CliResult.StopFocus -> {
                 stopFocusSession()
                 _query.value = ""
-                _events.tryEmit(LauncherNavEvent.Toast("FOCUS TERMINATED"))
+                _events.tryEmit(LauncherNavEvent.Toast("Focus stopped"))
                 _events.tryEmit(LauncherNavEvent.CloseOverlays)
             }
             is CliResult.SwitchTheme -> {
                 setTheme(result.themeId)
                 _query.value = ""
-                _events.tryEmit(LauncherNavEvent.Toast("THEME -> ${result.themeId.displayName}"))
-            }
-            is CliResult.SwitchWallpaper -> {
-                setWallpaperPreset(result.preset)
-                _query.value = ""
-                _events.tryEmit(LauncherNavEvent.Toast("WALLPAPER -> ${result.preset.displayName}"))
+                _events.tryEmit(LauncherNavEvent.Toast("Theme · ${result.themeId.displayName}"))
             }
             is CliResult.ToggleHiddenVault -> {
                 toggleHiddenVault()
@@ -279,12 +278,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             is CliResult.OpenSettings -> {
                 _query.value = ""
                 _events.tryEmit(LauncherNavEvent.OpenSettings)
-            }
-            is CliResult.ToggleCrt -> {
-                val next = !state.settings.crtScanlines
-                setCrtScanlines(next)
-                _query.value = ""
-                _events.tryEmit(LauncherNavEvent.Toast("CRT SCANLINES // ${if (next) "ON" else "OFF"}"))
             }
             is CliResult.CalcOutput -> Unit
             is CliResult.InfoMessage -> Unit
@@ -330,7 +323,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (_pendingGuardedApp.value != null) {
             _pendingGuardedApp.value = null
             viewModelScope.launch { settingsRepo.recordGuardedResisted() }
-            _events.tryEmit(LauncherNavEvent.Toast("IMPULSE BLOCKED // STAY LOCKED IN"))
+            _events.tryEmit(LauncherNavEvent.Toast("Impulse blocked · Stay focused"))
         }
     }
 
@@ -350,7 +343,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun openAppInfo(app: AppEntry) = appRepo.openAppInfo(app)
     fun requestUninstall(app: AppEntry) = appRepo.requestUninstall(app)
-    fun openClock() = appRepo.openDefaultClock()
     fun openCalendar() = appRepo.openDefaultCalendar()
     fun openDefaultHomeSettings() = appRepo.openDefaultHomeSettings()
     fun openUsageAccessSettings() = usageRepo.openUsageAccessSettings()
@@ -361,16 +353,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun mediaSkipPrevious() = mediaRepo.skipPrevious()
     fun mediaOpenActivePlayer() = mediaRepo.openActivePlayer()
     fun openNotificationAccessSettings() = mediaRepo.openNotificationAccessSettings()
-
-    fun openWallhavenAnime() {
-        runCatching {
-            val url = "https://wallhaven.cc/search?categories=010&purity=100&ratios=portrait&sorting=favorites&order=desc"
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            krnlApp.startActivity(intent)
-        }
-    }
 
     // Focus Pomodoro Engine
     fun startFocusSession(minutes: Int) {
@@ -389,7 +371,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 if (next == 0) {
                     _focusSession.value = FocusSessionState(isActive = false, totalSeconds = totalSec, remainingSeconds = 0)
                     settingsRepo.recordFocusCompleted()
-                    _events.tryEmit(LauncherNavEvent.Toast("FOCUS COMPLETE // +1 SESSION"))
+                    _events.tryEmit(LauncherNavEvent.Toast("Focus complete · +1 session"))
                 } else {
                     _focusSession.value = current.copy(remainingSeconds = next)
                 }
@@ -413,18 +395,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // Settings mutators
     fun setTheme(themeId: KrnlThemeId) = viewModelScope.launch { settingsRepo.setTheme(themeId) }
-    fun setWallpaperPreset(preset: WallpaperPreset) = viewModelScope.launch { settingsRepo.setWallpaperPreset(preset) }
-    fun setCustomWallpaperUri(uri: String) = viewModelScope.launch {
-        settingsRepo.setCustomWallpaperUri(uri)
-        _events.tryEmit(LauncherNavEvent.Toast("CUSTOM WALLPAPER APPLIED"))
-    }
-    fun setWallpaperScrimAlpha(alpha: Float) = viewModelScope.launch { settingsRepo.setWallpaperScrimAlpha(alpha) }
-    fun setCrtScanlines(enabled: Boolean) = viewModelScope.launch { settingsRepo.setCrtScanlines(enabled) }
-    fun setGridOverlay(enabled: Boolean) = viewModelScope.launch { settingsRepo.setGridOverlay(enabled) }
     fun setHaptics(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHaptics(enabled) }
     fun setAutoLaunchSingleMatch(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoLaunchSingleMatch(enabled) }
-    fun setShowSeconds(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowSeconds(enabled) }
-    fun setUse24Hour(enabled: Boolean) = viewModelScope.launch { settingsRepo.setUse24Hour(enabled) }
-    fun setShowIndexNumbers(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowIndexNumbers(enabled) }
+    fun setShowNetworkSpeed(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowNetworkSpeed(enabled) }
     fun setGuardDelaySeconds(seconds: Int) = viewModelScope.launch { settingsRepo.setGuardDelaySeconds(seconds) }
 }

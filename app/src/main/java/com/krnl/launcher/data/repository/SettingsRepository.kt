@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -14,7 +13,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.data.model.KrnlThemeId
-import com.krnl.launcher.data.model.WallpaperPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -27,21 +25,14 @@ class SettingsRepository(private val context: Context) {
 
     private object Keys {
         val THEME_ID = stringPreferencesKey("theme_id")
-        val WALLPAPER_PRESET = stringPreferencesKey("wallpaper_preset")
-        val CUSTOM_WALLPAPER_URI = stringPreferencesKey("custom_wallpaper_uri")
-        val WALLPAPER_SCRIM_ALPHA = floatPreferencesKey("wallpaper_scrim_alpha")
         val PINNED_LIST = stringPreferencesKey("pinned_list")
         val HAS_INIT_DEFAULTS = booleanPreferencesKey("has_init_defaults")
         val HIDDEN_SET = stringSetPreferencesKey("hidden_set")
         val GUARDED_SET = stringSetPreferencesKey("guarded_set")
         val ALIASES_RAW = stringPreferencesKey("aliases_raw")
-        val CRT_SCANLINES = booleanPreferencesKey("crt_scanlines")
-        val GRID_OVERLAY = booleanPreferencesKey("grid_overlay")
         val HAPTICS = booleanPreferencesKey("haptics")
         val AUTO_LAUNCH_SINGLE = booleanPreferencesKey("auto_launch_single")
-        val SHOW_SECONDS = booleanPreferencesKey("show_seconds")
-        val USE_24_HOUR = booleanPreferencesKey("use_24_hour")
-        val SHOW_INDEX_NUMBERS = booleanPreferencesKey("show_index_numbers")
+        val SHOW_NET_SPEED = booleanPreferencesKey("show_net_speed")
         val GUARD_DELAY_SEC = intPreferencesKey("guard_delay_sec")
         val SCRATCHPAD = stringPreferencesKey("scratchpad")
         val RESISTED_TODAY = intPreferencesKey("resisted_today")
@@ -61,22 +52,14 @@ class SettingsRepository(private val context: Context) {
 
             KrnlSettings(
                 themeId = prefs[Keys.THEME_ID]?.let { KrnlThemeId.fromCliName(it) } ?: KrnlThemeId.TOKYO_NIGHT,
-                wallpaperPreset = prefs[Keys.WALLPAPER_PRESET]?.let { WallpaperPreset.fromCliName(it) }
-                    ?: WallpaperPreset.TOKYO_RAIN,
-                customWallpaperUri = prefs[Keys.CUSTOM_WALLPAPER_URI] ?: "",
-                wallpaperScrimAlpha = (prefs[Keys.WALLPAPER_SCRIM_ALPHA] ?: 0.62f).coerceIn(0.20f, 0.92f),
                 pinnedKeys = decodeList(prefs[Keys.PINNED_LIST]),
                 hasInitializedDefaults = prefs[Keys.HAS_INIT_DEFAULTS] ?: false,
                 hiddenKeys = prefs[Keys.HIDDEN_SET] ?: emptySet(),
                 guardedKeys = prefs[Keys.GUARDED_SET] ?: emptySet(),
                 aliases = decodeMap(prefs[Keys.ALIASES_RAW]),
-                crtScanlines = prefs[Keys.CRT_SCANLINES] ?: true,
-                showGridOverlay = prefs[Keys.GRID_OVERLAY] ?: true,
                 hapticsEnabled = prefs[Keys.HAPTICS] ?: true,
                 autoLaunchSingleMatch = prefs[Keys.AUTO_LAUNCH_SINGLE] ?: true,
-                showSeconds = prefs[Keys.SHOW_SECONDS] ?: false,
-                use24Hour = prefs[Keys.USE_24_HOUR] ?: true,
-                showIndexNumbers = prefs[Keys.SHOW_INDEX_NUMBERS] ?: true,
+                showNetworkSpeed = prefs[Keys.SHOW_NET_SPEED] ?: true,
                 guardDelaySeconds = (prefs[Keys.GUARD_DELAY_SEC] ?: 5).coerceIn(3, 15),
                 scratchpad = prefs[Keys.SCRATCHPAD] ?: "",
                 resistedToday = if (sameDay) (prefs[Keys.RESISTED_TODAY] ?: 0) else 0,
@@ -93,10 +76,12 @@ class SettingsRepository(private val context: Context) {
             val preferredKeywords = listOf(
                 listOf("phone", "dialer", "contacts"),
                 listOf("messages", "messaging", "whatsapp", "signal", "telegram"),
-                listOf("browser", "chrome", "firefox", "brave", "duckduckgo"),
                 listOf("camera"),
+                listOf("browser", "chrome", "firefox", "brave", "duckduckgo"),
                 listOf("music", "spotify", "youtube music"),
-                listOf("settings")
+                listOf("maps"),
+                listOf("notes", "obsidian", "keep"),
+                listOf("terminal", "termux", "settings")
             )
             val chosen = mutableListOf<String>()
             for (group in preferredKeywords) {
@@ -108,12 +93,12 @@ class SettingsRepository(private val context: Context) {
                 }
                 if (match != null) chosen += match.key
             }
-            if (chosen.size < 5) {
+            if (chosen.size < 8) {
                 apps.filterNot { chosen.contains(it.key) }
-                    .take(5 - chosen.size)
+                    .take(8 - chosen.size)
                     .forEach { chosen += it.key }
             }
-            prefs[Keys.PINNED_LIST] = encodeList(chosen)
+            prefs[Keys.PINNED_LIST] = encodeList(chosen.take(8))
             prefs[Keys.HAS_INIT_DEFAULTS] = true
         }
     }
@@ -122,29 +107,12 @@ class SettingsRepository(private val context: Context) {
         context.krnlDataStore.edit { it[Keys.THEME_ID] = themeId.cliName }
     }
 
-    suspend fun setWallpaperPreset(preset: WallpaperPreset) {
-        context.krnlDataStore.edit { it[Keys.WALLPAPER_PRESET] = preset.cliName }
-    }
-
-    suspend fun setCustomWallpaperUri(uri: String) {
-        context.krnlDataStore.edit { prefs ->
-            prefs[Keys.CUSTOM_WALLPAPER_URI] = uri
-            if (uri.isNotBlank()) {
-                prefs[Keys.WALLPAPER_PRESET] = WallpaperPreset.CUSTOM.cliName
-            }
-        }
-    }
-
-    suspend fun setWallpaperScrimAlpha(alpha: Float) {
-        context.krnlDataStore.edit { it[Keys.WALLPAPER_SCRIM_ALPHA] = alpha.coerceIn(0.20f, 0.92f) }
-    }
-
     suspend fun togglePin(appKey: String) {
         context.krnlDataStore.edit { prefs ->
             val current = decodeList(prefs[Keys.PINNED_LIST]).toMutableList()
             if (current.contains(appKey)) {
                 current.remove(appKey)
-            } else if (current.size < 6) {
+            } else if (current.size < 8) {
                 current.add(appKey)
             }
             prefs[Keys.PINNED_LIST] = encodeList(current)
@@ -190,21 +158,9 @@ class SettingsRepository(private val context: Context) {
         context.krnlDataStore.edit { prefs ->
             val current = decodeMap(prefs[Keys.ALIASES_RAW]).toMutableMap()
             val clean = alias.trim().replace("\n", " ").replace("|", "").replace("=", "")
-            if (clean.isEmpty()) {
-                current.remove(appKey)
-            } else {
-                current[appKey] = clean
-            }
+            if (clean.isEmpty()) current.remove(appKey) else current[appKey] = clean
             prefs[Keys.ALIASES_RAW] = encodeMap(current)
         }
-    }
-
-    suspend fun setCrtScanlines(enabled: Boolean) {
-        context.krnlDataStore.edit { it[Keys.CRT_SCANLINES] = enabled }
-    }
-
-    suspend fun setGridOverlay(enabled: Boolean) {
-        context.krnlDataStore.edit { it[Keys.GRID_OVERLAY] = enabled }
     }
 
     suspend fun setHaptics(enabled: Boolean) {
@@ -215,16 +171,8 @@ class SettingsRepository(private val context: Context) {
         context.krnlDataStore.edit { it[Keys.AUTO_LAUNCH_SINGLE] = enabled }
     }
 
-    suspend fun setShowSeconds(enabled: Boolean) {
-        context.krnlDataStore.edit { it[Keys.SHOW_SECONDS] = enabled }
-    }
-
-    suspend fun setUse24Hour(enabled: Boolean) {
-        context.krnlDataStore.edit { it[Keys.USE_24_HOUR] = enabled }
-    }
-
-    suspend fun setShowIndexNumbers(enabled: Boolean) {
-        context.krnlDataStore.edit { it[Keys.SHOW_INDEX_NUMBERS] = enabled }
+    suspend fun setShowNetworkSpeed(enabled: Boolean) {
+        context.krnlDataStore.edit { it[Keys.SHOW_NET_SPEED] = enabled }
     }
 
     suspend fun setGuardDelaySeconds(seconds: Int) {

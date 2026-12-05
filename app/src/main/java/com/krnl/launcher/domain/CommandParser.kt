@@ -1,7 +1,6 @@
 package com.krnl.launcher.domain
 
 import com.krnl.launcher.data.model.KrnlThemeId
-import com.krnl.launcher.data.model.WallpaperPreset
 
 sealed interface CliResult {
     data object None : CliResult
@@ -9,11 +8,9 @@ sealed interface CliResult {
     data class StartFocus(val minutes: Int) : CliResult
     data object StopFocus : CliResult
     data class SwitchTheme(val themeId: KrnlThemeId) : CliResult
-    data class SwitchWallpaper(val preset: WallpaperPreset) : CliResult
     data object ToggleHiddenVault : CliResult
     data object OpenSystemDeck : CliResult
     data object OpenSettings : CliResult
-    data object ToggleCrt : CliResult
     data class InfoMessage(val title: String, val lines: List<String>) : CliResult
 }
 
@@ -76,50 +73,33 @@ object CommandParser {
                         "THEMES",
                         listOf(
                             "Usage: > theme <name>",
-                            "tokyo | mono | catppuccin | dracula | gruvbox",
-                            "nord | phosphor | amber | cyber | paper"
-                        )
-                    )
-                }
-            }
-            "wp", "wallpaper", "wall" -> {
-                val matched = arg?.let { WallpaperPreset.fromCliName(it) }
-                if (matched != null) {
-                    CliResult.SwitchWallpaper(matched)
-                } else {
-                    CliResult.InfoMessage(
-                        "WALLPAPERS",
-                        listOf(
-                            "Usage: > wp <preset>",
-                            "none | tokyo_rain | rooftop_dusk | sakura_moon"
+                            "tokyo | braun | obsidian | gruvbox | dracula",
+                            "catppuccin | nord | sage | amber | paper"
                         )
                     )
                 }
             }
             "hidden", "vault" -> CliResult.ToggleHiddenVault
-            "sys", "status", "htop" -> CliResult.OpenSystemDeck
+            "sys", "wellbeing", "status" -> CliResult.OpenSystemDeck
             "settings", "config", "cfg" -> CliResult.OpenSettings
-            "crt", "scanlines" -> CliResult.ToggleCrt
             "help", "?" -> helpMessage()
             else -> CliResult.InfoMessage(
                 "UNKNOWN COMMAND: $verb",
-                listOf("Type > help to see available KRNL commands.")
+                listOf("Type > help to see available commands.")
             )
         }
     }
 
     private fun helpMessage(): CliResult.InfoMessage = CliResult.InfoMessage(
-        title = "KRNL SHELL COMMANDS",
+        title = "KRNL COMMANDS",
         lines = listOf(
             "= 24 * 7         Inline calculator",
             "> focus [min]    Start deep focus timer",
             "> stop           Stop active focus timer",
-            "> theme <name>   tokyo, dracula, gruvbox, nord, mono...",
-            "> wp <preset>    none, tokyo_rain, rooftop_dusk, sakura_moon",
+            "> theme <name>   tokyo, braun, obsidian, gruvbox, dracula...",
             "> hidden         Toggle hidden apps vault",
-            "> crt            Toggle CRT scanline filter",
-            "> sys            Jump to telemetry & focus deck",
-            "> settings       Open KRNL configuration"
+            "> wellbeing      Open full Digital Wellbeing & Focus",
+            "> settings       Open configuration"
         )
     )
 }

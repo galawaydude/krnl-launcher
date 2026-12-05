@@ -364,11 +364,9 @@ private fun CliResultCard(
                     is CliResult.StartFocus -> "ARM DEEP FOCUS (${result.minutes} MIN)"
                     is CliResult.StopFocus -> "TERMINATE ACTIVE FOCUS SESSION"
                     is CliResult.SwitchTheme -> "SWITCH THEME -> ${result.themeId.displayName}"
-                    is CliResult.SwitchWallpaper -> "SET WALLPAPER -> ${result.preset.displayName}"
                     is CliResult.ToggleHiddenVault -> "TOGGLE HIDDEN APPS VAULT"
-                    is CliResult.OpenSystemDeck -> "OPEN SYS // FOCUS DECK"
-                    is CliResult.OpenSettings -> "OPEN KRNL CONFIGURATION"
-                    is CliResult.ToggleCrt -> "TOGGLE CRT SCANLINE FILTER"
+                    is CliResult.OpenSystemDeck -> "OPEN WELLBEING & FOCUS"
+                    is CliResult.OpenSettings -> "OPEN SETTINGS"
                     else -> "EXECUTE"
                 }
                 Row(

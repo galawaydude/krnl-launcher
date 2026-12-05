@@ -1,27 +1,15 @@
-# KRNL // Retro-Futuristic Linux-Inspired Android Launcher
+# KRNL // Hardware-Minimalist Android Launcher
 
-**KRNL** is a fast, single-screen, distraction-free, Linux-inspired retro-futuristic Android home screen built natively with **Kotlin + Jetpack Compose**.
+**KRNL** is a calm, single-screen, industrial-minimalist Android home screen built natively with **Kotlin + Jetpack Compose**.
 
-## Product Design
-- **One Calm Main Screen (`HOME // TTY0`) — Zero Multi-Page Bloat:**
-  - **Tiling-WM Status Strip:** `KRNL // TTY0`, live battery %, `[FOCUS]` quick trigger, `[CFG]` settings.
-  - **Hero Monospace Clock & Date:** Instant tap-to-Clock / tap-to-Calendar.
-  - **Live Digital Wellbeing Window:** Today's total screen time, unlock count, shield blocks, and top app-wise screen time bars (via Android `UsageStatsManager`, 100% offline). Tap to expand full app-wise breakdown, Deep Focus Pomodoro timer, `~/notes.md` scratchpad, and `htop` system telemetry.
-  - **Auto-Appearing Now Playing Audio Deck:** Lights up cleanly on Home whenever Spotify, YouTube Music, or any player is running—with animated phosphor EQ bars and mechanical `|<`, `▶/||`, `>|` controls.
-  - **Curated Essentials (Max 6):** Only your core daily apps on Home; everything else lives cleanly inside the slide-up **App Launcher (`BIN // APPS`)**.
-- **Slide-Up Command Palette & App Launcher (`BIN // APPS`):**
-  - Swipe up anywhere or tap `> ` to search apps with allocation-light fuzzy matching, A–Z thumb scrubber, hidden apps vault, and inline CLI commands:
-    - `= 24 * 7` — Inline calculator
-    - `> focus 25` — Start a 25-minute deep focus session
-    - `> theme tokyo|dracula|catppuccin|gruvbox|nord|mono|phosphor|amber|cyber|paper`
-    - `> wp none|tokyo_rain|rooftop_dusk|sakura_moon`
-    - `> hidden` — Toggle hidden apps vault
-    - `> crt` — Toggle CRT scanlines
-    - `> sys` / `> settings` — Open Wellbeing Console or Configuration
-- **10 Retro-Futuristic & Linux Palettes:**
-  `TOKYO NIGHT`, `MONO // OLED`, `CATPPUCCIN MOCHA`, `DRACULA`, `GRUVBOX DARK`, `NORD FROST`, `PHOSPHOR`, `AMBER`, `CYBER // 2077`, `E-INK // PAPER`.
-- **Native Anime Wallpaper Studio:**
-  Ships with 3 original, copyright-safe vertical anime backdrops (`Tokyo Rain`, `Rooftop Dusk`, `Sakura Moon`), permission-free custom gallery / Wallhaven image picker, and a live HUD legibility dimmer slider.
+## Design Philosophy
+- **No redundant status bar clutter:** No giant clock or battery repeating what Android already shows. Instead, a clean **Date** header paired with an **Omarchy-inspired live Network Speed (`↓ / ↑`)** readout via local `TrafficStats`.
+- **Signature 2-Square Hardware Deck:**
+  - **Left Square (Living Audio / Focus Deck):** When audio plays (Spotify, YouTube Music, etc.), a 60fps spinning disc & pulsing soundwave ring animates with `‹` `||` `›` controls. When idle, it transforms into a circular **Focus Timer Dial**.
+  - **Right Square (Digital Wellbeing Instrument):** Real daily screen time (`UsageStatsManager`), proportional stacked bar, and top 3 app-wise durations. Tap to open the full app-wise breakdown, Focus Timer, quick notes, and system telemetry.
+- **Cohesive Minimalist App Icons (4×2 Essentials):** Up to 8 core apps on Home rendered in unified monochrome/accent hardware squircles; everything else lives cleanly inside the slide-up App Launcher (`Search apps or =calc`).
+- **10 Matte Colorways (Zero Wallpapers):** `Tokyo Night`, `Braun Stone`, `Obsidian OLED`, `Gruvbox Dark`, `Dracula`, `Catppuccin Mocha`, `Nord Slate`, `Sage Matte`, `Amber Night`, and `Paper Ink`.
+- **Distraction Shield:** Guard any app with a calm breathing countdown before launch, plus automatic unpinned-app shielding during Deep Focus sessions.
 - **100% Offline & Private:** Zero `INTERNET` permission, zero telemetry, zero ads.
 
 ## Build & Test
