@@ -158,7 +158,7 @@ fun DateTile(dayOfWeek: String, monthDay: String, onClick: () -> Unit, modifier:
         Text(
             text = buildAnnotatedString {
                 withStyle(SpanStyle(color = colors.textSecondary)) { append(dayOfWeek) }
-                withStyle(SpanStyle(color = colors.accent)) { append("  ·  ") }
+                withStyle(SpanStyle(color = colors.accent)) { append(" · ") }
                 withStyle(SpanStyle(color = colors.textPrimary)) { append(monthDay) }
             },
             style = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = 0.8.sp),
@@ -525,7 +525,6 @@ fun WellbeingTile(
     val over = total > budgetMs
     val delta = BudgetMath.deltaLabel(total, wellbeing.avgSoFarMs, wellbeing.historyDays)
     val top = wellbeing.topApps.take(3)
-    val restMs = wellbeing.topApps.drop(3).sumOf { it.durationMs }
     val alphas = listOf(1f, 0.62f, 0.38f)
 
     Tile(modifier = modifier, onClick = onOpen) {
@@ -571,22 +570,25 @@ fun WellbeingTile(
                 }
                 Spacer(Modifier.height(if (compact) 7.dp else 10.dp))
                 Canvas(modifier = Modifier.fillMaxWidth().height(8.dp)) {
-                    val parts = top.map { it.durationMs } + restMs
-                    val used = parts.sum()
+                    val topMs = top.map { it.durationMs }
+                    val rawParts = topMs + (total - topMs.sum()).coerceAtLeast(0L)
+                    val rawSum = rawParts.sum().coerceAtLeast(1L).toFloat()
+                    val parts = rawParts.map { (it * (total / rawSum)).toLong() }
+                    val used = total
                     val scale = maxOf(used, budgetMs, 1L).toFloat()
                     drawRect(colors.border, size = size)
                     val gap = 2.dp.toPx()
                     var x = 0f
                     parts.forEachIndexed { i, ms ->
-                        if (ms <= 0L) return@forEachIndexed
+                        if (ms <= 0L || x >= size.width) return@forEachIndexed
                         val w = (size.width * (ms / scale) - gap).coerceAtLeast(1.dp.toPx())
                         val c = if (i < top.size) colors.accent.copy(alpha = alphas[i]) else colors.textMuted
                         drawRect(c, topLeft = Offset(x, 0f), size = Size(minOf(w, size.width - x), size.height))
                         x += w + gap
-                        if (x >= size.width) return@Canvas
                     }
                     if (used > budgetMs && budgetMs > 0L) {
                         val bx = size.width * (budgetMs / scale)
+                        drawRect(colors.danger.copy(alpha = 0.45f), topLeft = Offset(bx, 0f), size = Size(size.width - bx, size.height))
                         drawRect(colors.danger, topLeft = Offset(bx - 1.dp.toPx(), 0f), size = Size(2.dp.toPx(), size.height))
                     }
                 }
