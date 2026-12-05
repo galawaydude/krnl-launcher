@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -406,6 +407,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDeck(
     val grooveColor = if (colors.isLight) Color(0xFF3A3833) else colors.border
     val armColor = if (colors.isLight) Color(0xFFC9C3B6) else colors.textPrimary
     val center = p(-14f, 0f)
+    val lowContrastLabel = colors.accent.luminance() < 0.08f
+    val labelColor = if (lowContrastLabel) colors.bg else colors.accent
+    val labelInk = if (lowContrastLabel) recordColor else colors.onAccent
 
     drawCircle(colors.surfaceElevated, radius = 78f * unit, center = center)
     drawCircle(recordColor, radius = 74f * unit, center = center)
@@ -425,17 +429,17 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDeck(
         alpha = 0.06f
     )
     rotate(platterDeg, pivot = center) {
-        drawCircle(colors.accent, radius = 24f * unit, center = center, alpha = labelAlpha)
+        drawCircle(labelColor, radius = 24f * unit, center = center, alpha = labelAlpha)
         drawLine(
-            color = colors.onAccent,
+            color = labelInk,
             start = Offset(center.x - 12f * unit, center.y - 7f * unit),
             end = Offset(center.x + 12f * unit, center.y - 7f * unit),
             strokeWidth = 1.5f * unit,
             alpha = 0.35f
         )
-        drawCircle(colors.onAccent, radius = 1.6f * unit, center = Offset(center.x, center.y + 14f * unit), alpha = 0.35f)
+        drawCircle(labelInk, radius = 1.6f * unit, center = Offset(center.x, center.y + 14f * unit), alpha = 0.35f)
     }
-    drawCircle(colors.onAccent, radius = 3f * unit, center = center)
+    drawCircle(labelInk, radius = 3f * unit, center = center)
 
     val pivot = p(78f, -64f)
     fun local(x: Float, y: Float) = Offset(pivot.x + x * unit, pivot.y + y * unit)
