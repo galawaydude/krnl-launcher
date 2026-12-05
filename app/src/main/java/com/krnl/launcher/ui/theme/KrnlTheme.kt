@@ -49,10 +49,10 @@ fun paletteFor(themeId: KrnlThemeId): KrnlColors = when (themeId) {
         isLight = false
     )
     KrnlThemeId.BRAUN_STONE -> KrnlColors(
-        bg = Color(0xFFEFECE6),
-        surface = Color(0xFFE5E1D8),
-        surfaceElevated = Color(0xFFDBD6CB),
-        border = Color(0xFFD5D0C5),
+        bg = Color(0xFFDCD8CF),
+        surface = Color(0xFFEEEBE5),
+        surfaceElevated = Color(0xFFE3DFD7),
+        border = Color(0xFFCFCAC0),
         borderStrong = Color(0xFFB5AFA0),
         textPrimary = Color(0xFF171716),
         textSecondary = Color(0xFF4A4842),
@@ -64,16 +64,16 @@ fun paletteFor(themeId: KrnlThemeId): KrnlColors = when (themeId) {
         isLight = true
     )
     KrnlThemeId.OBSIDIAN -> KrnlColors(
-        bg = Color(0xFF060608),
-        surface = Color(0xFF111115),
-        surfaceElevated = Color(0xFF19191F),
+        bg = Color(0xFF000000),
+        surface = Color(0xFF0F0F12),
+        surfaceElevated = Color(0xFF18181D),
         border = Color(0xFF202027),
         borderStrong = Color(0xFF343440),
         textPrimary = Color(0xFFF5F5F7),
         textSecondary = Color(0xFFA5A5B2),
         textMuted = Color(0xFF636370),
-        accent = Color(0xFFFF5500),
-        onAccent = Color(0xFF060608),
+        accent = Color(0xFFFF5A1F),
+        onAccent = Color(0xFF000000),
         accentDim = Color(0x2EFF5500),
         danger = Color(0xFFFF3B30),
         isLight = false

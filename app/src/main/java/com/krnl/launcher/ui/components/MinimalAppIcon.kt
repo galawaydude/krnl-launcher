@@ -34,13 +34,14 @@ import com.krnl.launcher.ui.theme.LocalKrnlColors
 import java.util.Locale
 
 private enum class MinimalGlyph {
-    PHONE, MESSAGES, CAMERA, BROWSER, MUSIC, MAPS, NOTES, TERMINAL,
+    PHONE, CONTACTS, MESSAGES, CAMERA, BROWSER, MUSIC, MAPS, NOTES, TERMINAL,
     CALENDAR, CLOCK, MAIL, PHOTOS, FILES, SETTINGS, VIDEO, CALCULATOR, MONOGRAM
 }
 
 private fun resolveGlyph(app: AppEntry, displayName: String): MinimalGlyph {
     val hay = "${displayName.lowercase()} ${app.packageName.lowercase()}"
     return when {
+        hay.contains("contacts") -> MinimalGlyph.CONTACTS
         hay.contains("phone") || hay.contains("dialer") || hay.contains("telecom") -> MinimalGlyph.PHONE
         hay.contains("messag") || hay.contains("whatsapp") || hay.contains("signal") ||
             hay.contains("telegram") || hay.contains("sms") || hay.contains("discord") ||
@@ -68,79 +69,44 @@ private fun resolveGlyph(app: AppEntry, displayName: String): MinimalGlyph {
     }
 }
 
-/**
- * Cohesive minimalist hardware squircle app icon that matches every KRNL theme colorway.
- * Guarded apps receive a subtle accent hairline border.
- */
 @Composable
-fun MinimalAppTile(
+fun AppGlyph(
     app: AppEntry,
     displayName: String,
-    isGuarded: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    color: Color,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 24.dp
 ) {
-    val colors = LocalKrnlColors.current
     val glyph = resolveGlyph(app, displayName)
-    val tileShape = RoundedCornerShape(2.dp)
-
-    Column(
-        modifier = modifier
-            .clip(tileShape)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(tileShape)
-                .background(colors.surface)
-                .border(
-                    width = 1.5.dp,
-                    color = if (isGuarded) colors.accent else colors.borderStrong,
-                    shape = tileShape
+    if (glyph == MinimalGlyph.MONOGRAM) {
+        Box(modifier = modifier.size(size), contentAlignment = Alignment.CenterStart) {
+            Text(
+                text = monogram(displayName),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = MaterialTheme.typography.labelMedium.fontFamily
                 ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (glyph == MinimalGlyph.MONOGRAM) {
-                val letters = displayName.trim()
-                    .split(Regex("\\s+"))
-                    .filter { it.isNotEmpty() }
-                    .let { parts ->
-                        when {
-                            parts.size >= 2 -> "${parts[0][0]}${parts[1][0]}"
-                            parts.size == 1 -> parts[0].take(2)
-                            else -> "AP"
-                        }
-                    }
-                    .uppercase(Locale.US)
-                Text(
-                    text = letters,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = MaterialTheme.typography.labelMedium.fontFamily
-                    ),
-                    color = colors.textPrimary
-                )
-            } else {
-                Canvas(modifier = Modifier.size(23.dp)) {
-                    drawMinimalGlyph(glyph, colors.textPrimary)
-                }
-            }
+                color = color
+            )
         }
-
-        Spacer(Modifier.height(7.dp))
-
-        Text(
-            text = displayName,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    } else {
+        Canvas(modifier = modifier.size(size)) {
+            drawMinimalGlyph(glyph, color)
+        }
     }
 }
+
+private fun monogram(displayName: String): String = displayName.trim()
+    .split(Regex("\\s+"))
+    .filter { it.isNotEmpty() }
+    .let { parts ->
+        when {
+            parts.size >= 2 -> "${parts[0][0]}${parts[1][0]}"
+            parts.size == 1 -> parts[0].take(2)
+            else -> "AP"
+        }
+    }
+    .uppercase(Locale.US)
 
 private fun DrawScope.drawMinimalGlyph(glyph: MinimalGlyph, color: Color) {
     val stroke = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -162,6 +128,15 @@ private fun DrawScope.drawMinimalGlyph(glyph: MinimalGlyph, color: Color) {
                 quadraticTo(w * 0.24f, h * 0.80f, w * 0.14f, h * 0.30f)
                 quadraticTo(w * 0.14f, h * 0.14f, w * 0.28f, h * 0.14f)
                 close()
+            }
+            drawPath(p, color, style = stroke)
+        }
+        MinimalGlyph.CONTACTS -> {
+            drawCircle(color, radius = w * 0.17f, center = Offset(w * 0.50f, h * 0.36f), style = stroke)
+            val p = Path().apply {
+                moveTo(w * 0.18f, h * 0.86f)
+                quadraticTo(w * 0.24f, h * 0.60f, w * 0.50f, h * 0.60f)
+                quadraticTo(w * 0.76f, h * 0.60f, w * 0.82f, h * 0.86f)
             }
             drawPath(p, color, style = stroke)
         }

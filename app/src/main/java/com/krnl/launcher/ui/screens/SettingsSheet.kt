@@ -34,6 +34,7 @@ import com.krnl.launcher.ui.components.KrnlChipButton
 import com.krnl.launcher.ui.components.SectionHeader
 import com.krnl.launcher.ui.theme.LocalKrnlColors
 import com.krnl.launcher.ui.theme.paletteFor
+import com.krnl.launcher.domain.PlayerMode
 import com.krnl.launcher.util.Haptics
 
 @Composable
@@ -49,7 +50,9 @@ fun SettingsOverlay(
     onToggleNetworkSpeed: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleAutoLaunch: (Boolean) -> Unit,
-    onSetGuardDelay: (Int) -> Unit
+    onSetGuardDelay: (Int) -> Unit,
+    onSetBudget: (Int) -> Unit,
+    onSetPlayerMode: (PlayerMode) -> Unit
 ) {
     val colors = LocalKrnlColors.current
     val context = LocalContext.current
@@ -91,7 +94,6 @@ fun SettingsOverlay(
                 .verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Core Setup Actions
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 KrnlChipButton(
                     label = "SET KRNL AS DEFAULT HOME LAUNCHER",
@@ -103,7 +105,7 @@ fun SettingsOverlay(
                     modifier = Modifier.fillMaxWidth()
                 )
                 KrnlChipButton(
-                    label = if (hasUsagePermission) "DIGITAL WELLBEING · ACTIVE" else "ENABLE SCREEN TIME (USAGE ACCESS)",
+                    label = if (hasUsagePermission) "SCREEN TIME · ACTIVE" else "ENABLE SCREEN TIME (USAGE ACCESS)",
                     highlighted = !hasUsagePermission,
                     onClick = {
                         Haptics.click(context, haptics)
@@ -112,7 +114,7 @@ fun SettingsOverlay(
                     modifier = Modifier.fillMaxWidth()
                 )
                 KrnlChipButton(
-                    label = if (hasAudioPermission) "AUDIO DECK · ACTIVE" else "ENABLE SPINNING AUDIO DECK",
+                    label = if (hasAudioPermission) "PLAYER TILE · ACTIVE" else "ENABLE PLAYER TILE (NOTIFICATION ACCESS)",
                     highlighted = !hasAudioPermission,
                     onClick = {
                         Haptics.click(context, haptics)
@@ -122,7 +124,6 @@ fun SettingsOverlay(
                 )
             }
 
-            // Theme Colorways
             SectionHeader(tag = "COLORWAYS", title = "${KrnlThemeId.entries.size} MATTE FINISHES")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 KrnlThemeId.entries.forEach { theme ->
@@ -181,7 +182,6 @@ fun SettingsOverlay(
                 }
             }
 
-            // Behavior & Focus
             SectionHeader(tag = "BEHAVIOR", title = "INTERACTION & SHIELD")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingToggleRow(
@@ -228,7 +228,7 @@ fun SettingsOverlay(
                     )
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = "Breathing countdown before opening guarded apps",
+                        text = "Countdown before opening apps you marked for Mindful Pause",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textMuted
                     )
@@ -252,7 +252,31 @@ fun SettingsOverlay(
                 }
             }
 
-            // Privacy Card
+            SectionHeader(tag = "HOME", title = "TILES")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceCard(
+                    title = "Player Tile",
+                    subtitle = "Auto shows the record while audio plays or was paused in the last 12h, otherwise four app tiles",
+                    options = PlayerMode.entries.map { it.label },
+                    selectedIndex = settings.playerMode.ordinal,
+                    onSelect = { i ->
+                        Haptics.tick(context, haptics)
+                        onSetPlayerMode(PlayerMode.entries[i])
+                    }
+                )
+                val budgets = listOf(60, 120, 180, 240, 360)
+                ChoiceCard(
+                    title = "Daily Screen Time Budget",
+                    subtitle = "Drives the 12-block meter on the screen time tile",
+                    options = budgets.map { "${it / 60}H" },
+                    selectedIndex = budgets.indexOf(settings.dailyBudgetMinutes),
+                    onSelect = { i ->
+                        Haptics.tick(context, haptics)
+                        onSetBudget(budgets[i])
+                    }
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -274,6 +298,41 @@ fun SettingsOverlay(
                 )
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun ChoiceCard(
+    title: String,
+    subtitle: String,
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    val colors = LocalKrnlColors.current
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surface)
+            .border(1.dp, colors.border, shape)
+            .padding(14.dp)
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleMedium, color = colors.textPrimary)
+        Spacer(Modifier.height(3.dp))
+        Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
+        Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEachIndexed { i, label ->
+                KrnlChipButton(
+                    label = label,
+                    highlighted = i == selectedIndex,
+                    onClick = { onSelect(i) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }

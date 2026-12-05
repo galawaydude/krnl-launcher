@@ -98,6 +98,7 @@ private fun KrnlLauncherRoot(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var showDrawer by remember { mutableStateOf(false) }
+    var drawerFocusSearch by remember { mutableStateOf(false) }
     var showWellbeingDeck by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
@@ -120,7 +121,6 @@ private fun KrnlLauncherRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Lightweight 2s Omarchy-style network speed ticker (only while Home is visible)
     LaunchedEffect(isResumed, state.settings.showNetworkSpeed) {
         if (isResumed && state.settings.showNetworkSpeed) {
             while (isResumed) {
@@ -130,7 +130,6 @@ private fun KrnlLauncherRoot(
         }
     }
 
-    // Periodic wellbeing/telemetry refresh while visible
     LaunchedEffect(isResumed) {
         while (isResumed) {
             delay(25_000L)
@@ -189,25 +188,29 @@ private fun KrnlLauncherRoot(
             .fillMaxSize()
             .background(colors.bg)
     ) {
-        // Single, Unified Calm Hardware Home Screen
         HomeScreen(
             state = state,
             onLaunchApp = viewModel::requestLaunch,
             onLongPressApp = viewModel::openAppActions,
-            onOpenDrawer = { showDrawer = true },
+            onOpenDrawer = {
+                drawerFocusSearch = false
+                showDrawer = true
+            },
+            onOpenSearch = {
+                drawerFocusSearch = true
+                showDrawer = true
+            },
             onOpenWellbeingDeck = { showWellbeingDeck = true },
             onGrantUsageAccess = viewModel::openUsageAccessSettings,
+            onGrantNotificationAccess = viewModel::openNotificationAccessSettings,
             onOpenSettings = { showSettings = true },
             onTapDate = viewModel::openCalendar,
-            onStartQuickFocus = { viewModel.startFocusSession(25) },
-            onStopFocus = viewModel::stopFocusSession,
             onMediaPrev = viewModel::mediaSkipPrevious,
             onMediaPlayPause = viewModel::mediaTogglePlayPause,
             onMediaNext = viewModel::mediaSkipNext,
-            onMediaOpenPlayer = viewModel::mediaOpenActivePlayer
+            onMediaOpenPlayer = viewModel::mediaOpenPlayer
         )
 
-        // Slide-up App Launcher Overlay
         AnimatedVisibility(
             visible = showDrawer,
             enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
@@ -228,11 +231,11 @@ private fun KrnlLauncherRoot(
                     viewModel.clearQuery()
                     showDrawer = false
                 },
-                onLongPressApp = viewModel::openAppActions
+                onLongPressApp = viewModel::openAppActions,
+                autoFocusSearch = drawerFocusSearch
             )
         }
 
-        // Full Digital Wellbeing & Focus Overlay
         AnimatedVisibility(
             visible = showWellbeingDeck,
             enter = fadeIn(),
@@ -243,8 +246,6 @@ private fun KrnlLauncherRoot(
                 scratchpad = scratchpad,
                 onClose = { showWellbeingDeck = false },
                 onScratchpadChange = viewModel::onScratchpadChange,
-                onStartFocus = viewModel::startFocusSession,
-                onStopFocus = viewModel::stopFocusSession,
                 onGrantUsageAccess = viewModel::openUsageAccessSettings,
                 onEnableAudioDeck = viewModel::openNotificationAccessSettings,
                 onOpenSettings = {
@@ -254,7 +255,6 @@ private fun KrnlLauncherRoot(
             )
         }
 
-        // App Context Action Sheet
         val actionApp = state.selectedActionApp
         if (actionApp != null) {
             AppActionOverlay(
@@ -265,13 +265,14 @@ private fun KrnlLauncherRoot(
                 onMovePin = { delta -> viewModel.movePin(actionApp, delta) },
                 onToggleGuarded = { viewModel.toggleGuarded(actionApp) },
                 onToggleHidden = { viewModel.toggleHidden(actionApp) },
+                isSuggestionBlocked = state.settings.suggestionBlocklist.contains(actionApp.packageName),
+                onToggleSuggestion = { viewModel.toggleSuggestionBlocked(actionApp) },
                 onSaveAlias = { alias -> viewModel.setAlias(actionApp, alias) },
                 onOpenInfo = { viewModel.openAppInfo(actionApp) },
                 onUninstall = { viewModel.requestUninstall(actionApp) }
             )
         }
 
-        // Mindful Interception Shield Overlay
         val guardedApp = state.pendingGuardedApp
         if (guardedApp != null) {
             GuardedPauseOverlay(
@@ -284,7 +285,6 @@ private fun KrnlLauncherRoot(
             )
         }
 
-        // Settings Overlay
         AnimatedVisibility(
             visible = showSettings,
             enter = fadeIn(),
@@ -302,11 +302,12 @@ private fun KrnlLauncherRoot(
                 onToggleNetworkSpeed = viewModel::setShowNetworkSpeed,
                 onToggleHaptics = viewModel::setHaptics,
                 onToggleAutoLaunch = viewModel::setAutoLaunchSingleMatch,
-                onSetGuardDelay = viewModel::setGuardDelaySeconds
+                onSetGuardDelay = viewModel::setGuardDelaySeconds,
+                onSetBudget = viewModel::setDailyBudgetMinutes,
+                onSetPlayerMode = viewModel::setPlayerMode
             )
         }
 
-        // Quiet Status Toast
         AnimatedVisibility(
             visible = toastMessage != null,
             enter = fadeIn(),

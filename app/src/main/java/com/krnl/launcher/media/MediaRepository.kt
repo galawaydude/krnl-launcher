@@ -3,11 +3,14 @@ package com.krnl.launcher.media
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -89,7 +92,6 @@ class MediaRepository(private val context: Context) {
     }
 
     private fun bindBestController(controllers: List<MediaController>) {
-        // Prefer currently playing controller, otherwise the first controller with metadata
         val best = controllers.firstOrNull {
             it.playbackState?.state == PlaybackState.STATE_PLAYING
         } ?: controllers.firstOrNull {
@@ -126,8 +128,8 @@ class MediaRepository(private val context: Context) {
             hasPermission = true,
             hasActiveSession = title.isNotBlank() || isPlaying,
             isPlaying = isPlaying,
-            title = title.ifBlank { "AUDIO STREAM" },
-            artist = artist.ifBlank { controller.packageName.substringAfterLast('.').uppercase() },
+            title = title,
+            artist = artist,
             packageName = controller.packageName
         )
     }
@@ -149,8 +151,22 @@ class MediaRepository(private val context: Context) {
         runCatching { activeController?.transportControls?.skipToPrevious() }
     }
 
-    fun openActivePlayer() {
-        val pkg = activeController?.packageName ?: return
+    fun resume() {
+        val controller = activeController
+        if (controller != null) {
+            runCatching { controller.transportControls.play() }
+            return
+        }
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val t = SystemClock.uptimeMillis()
+        runCatching {
+            audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+            audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+        }
+    }
+
+    fun openPlayer(fallbackPackage: String) {
+        val pkg = activeController?.packageName ?: fallbackPackage.ifBlank { null } ?: return
         runCatching {
             val intent = context.packageManager.getLaunchIntentForPackage(pkg)
                 ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -42,7 +42,7 @@ class DomainLogicTest {
         assertTrue(calc is CliResult.CalcOutput)
         assertEquals("60", (calc as CliResult.CalcOutput).formattedResult)
 
-        assertEquals(CliResult.StartFocus(45), CommandParser.parse("> focus 45"))
+        assertTrue(CommandParser.parse("> focus 45") is CliResult.InfoMessage)
         assertEquals(CliResult.SwitchTheme(KrnlThemeId.TOKYO_NIGHT), CommandParser.parse("> theme tokyo"))
         assertEquals(CliResult.SwitchTheme(KrnlThemeId.BRAUN_STONE), CommandParser.parse("> theme braun"))
         assertEquals(CliResult.SwitchTheme(KrnlThemeId.OBSIDIAN), CommandParser.parse("> theme obsidian"))

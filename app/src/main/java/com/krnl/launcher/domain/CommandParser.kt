@@ -5,8 +5,6 @@ import com.krnl.launcher.data.model.KrnlThemeId
 sealed interface CliResult {
     data object None : CliResult
     data class CalcOutput(val expression: String, val formattedResult: String) : CliResult
-    data class StartFocus(val minutes: Int) : CliResult
-    data object StopFocus : CliResult
     data class SwitchTheme(val themeId: KrnlThemeId) : CliResult
     data object ToggleHiddenVault : CliResult
     data object OpenSystemDeck : CliResult
@@ -59,11 +57,6 @@ object CommandParser {
         val arg = parts.drop(1).joinToString(" ").lowercase().ifBlank { null }
 
         return when (verb) {
-            "focus", "pomo" -> {
-                val mins = arg?.toIntOrNull()?.coerceIn(1, 180) ?: 25
-                CliResult.StartFocus(mins)
-            }
-            "stop", "unfocus" -> CliResult.StopFocus
             "theme", "t" -> {
                 val matched = arg?.let { KrnlThemeId.fromCliName(it) }
                 if (matched != null) {
@@ -94,11 +87,9 @@ object CommandParser {
         title = "KRNL COMMANDS",
         lines = listOf(
             "= 24 * 7         Inline calculator",
-            "> focus [min]    Start deep focus timer",
-            "> stop           Stop active focus timer",
             "> theme <name>   tokyo, braun, obsidian, gruvbox, dracula...",
             "> hidden         Toggle hidden apps vault",
-            "> wellbeing      Open full Digital Wellbeing & Focus",
+            "> wellbeing      Open screen time breakdown",
             "> settings       Open configuration"
         )
     )

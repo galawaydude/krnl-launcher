@@ -44,8 +44,6 @@ fun SystemDeckScreen(
     scratchpad: String,
     onClose: () -> Unit,
     onScratchpadChange: (String) -> Unit,
-    onStartFocus: (Int) -> Unit,
-    onStopFocus: () -> Unit,
     onGrantUsageAccess: () -> Unit,
     onEnableAudioDeck: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -72,7 +70,7 @@ fun SystemDeckScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Wellbeing & Focus",
+                text = "Screen Time",
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.textPrimary
             )
@@ -93,7 +91,6 @@ fun SystemDeckScreen(
                 .verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // App-wise Screen Time Breakdown
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -145,7 +142,7 @@ fun SystemDeckScreen(
                         )
                         StatCell(
                             value = state.settings.resistedToday.toString(),
-                            label = "BLOCKED",
+                            label = "PAUSED",
                             highlight = state.settings.resistedToday > 0,
                             modifier = Modifier.weight(1f)
                         )
@@ -186,82 +183,6 @@ fun SystemDeckScreen(
                 }
             }
 
-            // Deep Focus Pomodoro Timer
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(cardShape)
-                    .background(colors.surface)
-                    .border(
-                        1.dp,
-                        if (state.focusSession.isActive) colors.accent else colors.border,
-                        cardShape
-                    )
-                    .padding(16.dp)
-            ) {
-                SectionHeader(
-                    tag = "FOCUS",
-                    title = "DEEP WORK",
-                    trailing = if (state.focusSession.isActive) "LOCKED" else "${state.settings.focusSessionsToday} DONE",
-                    activeLed = state.focusSession.isActive
-                )
-                Spacer(Modifier.height(12.dp))
-
-                if (state.focusSession.isActive) {
-                    Text(
-                        text = state.focusSession.formattedRemaining,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = colors.accent
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SegmentedBar(
-                        progress = state.focusSession.progress,
-                        segments = 24,
-                        height = 6.dp
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Non-pinned apps require a breathing pause while active.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    KrnlChipButton(
-                        label = "STOP FOCUS",
-                        danger = true,
-                        onClick = {
-                            Haptics.heavy(context, haptics)
-                            onStopFocus()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    Text(
-                        text = "Start a calm deep work session. Unpinned apps get intercepted with a mindful pause.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(15, 25, 50, 90).forEach { mins ->
-                            KrnlChipButton(
-                                label = "${mins}M",
-                                highlighted = mins == 25,
-                                onClick = {
-                                    Haptics.click(context, haptics)
-                                    onStartFocus(mins)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Audio Deck Setup (if not yet enabled)
             if (!state.media.hasPermission) {
                 Column(
                     modifier = Modifier
@@ -271,16 +192,16 @@ fun SystemDeckScreen(
                         .border(1.dp, colors.border, cardShape)
                         .padding(16.dp)
                 ) {
-                    SectionHeader(tag = "AUDIO", title = "SPINNING DECK", trailing = "SETUP")
+                    SectionHeader(tag = "AUDIO", title = "PLAYER TILE", trailing = "SETUP")
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Enable Notification Access so the square Home deck comes alive with a spinning disc & controls whenever music plays.",
+                        text = "Allow notification access so the home record spins with live controls whenever anything plays.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.textSecondary
                     )
                     Spacer(Modifier.height(10.dp))
                     KrnlChipButton(
-                        label = "ENABLE AUDIO DECK",
+                        label = "ALLOW NOTIFICATION ACCESS",
                         highlighted = true,
                         onClick = {
                             Haptics.click(context, haptics)
@@ -291,7 +212,6 @@ fun SystemDeckScreen(
                 }
             }
 
-            // Scratchpad
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -329,7 +249,6 @@ fun SystemDeckScreen(
                 }
             }
 
-            // Compact System Telemetry
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

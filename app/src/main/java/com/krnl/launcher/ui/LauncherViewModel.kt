@@ -13,6 +13,9 @@ import com.krnl.launcher.data.repository.DigitalWellbeingSnapshot
 import com.krnl.launcher.domain.CliResult
 import com.krnl.launcher.domain.CommandParser
 import com.krnl.launcher.domain.FuzzyMatcher
+import com.krnl.launcher.domain.PlayerMode
+import com.krnl.launcher.domain.StageResolver
+import com.krnl.launcher.domain.StageState
 import com.krnl.launcher.media.MediaPlaybackInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,25 +31,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-@Immutable
-data class FocusSessionState(
-    val isActive: Boolean = false,
-    val totalSeconds: Int = 25 * 60,
-    val remainingSeconds: Int = 25 * 60
-) {
-    val progress: Float
-        get() = if (totalSeconds > 0) {
-            ((totalSeconds - remainingSeconds).toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
-        } else 0f
-
-    val formattedRemaining: String
-        get() {
-            val mins = remainingSeconds / 60
-            val secs = remainingSeconds % 60
-            return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
-        }
-}
-
 sealed interface LauncherNavEvent {
     data object OpenSystemDeck : LauncherNavEvent
     data object CloseOverlays : LauncherNavEvent
@@ -60,6 +44,7 @@ data class LauncherUiState(
     val settings: KrnlSettings = KrnlSettings(),
     val allApps: List<AppEntry> = emptyList(),
     val pinnedApps: List<AppEntry> = emptyList(),
+    val usualApps: List<AppEntry> = emptyList(),
     val filteredApps: List<AppEntry> = emptyList(),
     val query: String = "",
     val cliResult: CliResult = CliResult.None,
@@ -67,10 +52,22 @@ data class LauncherUiState(
     val telemetry: SystemTelemetry = SystemTelemetry(),
     val wellbeing: DigitalWellbeingSnapshot = DigitalWellbeingSnapshot(),
     val media: MediaPlaybackInfo = MediaPlaybackInfo(),
-    val focusSession: FocusSessionState = FocusSessionState(),
+    val stage: StageState = StageState.APPS,
     val pendingGuardedApp: AppEntry? = null,
     val selectedActionApp: AppEntry? = null
-)
+) {
+    val primaryPins: List<AppEntry?>
+        get() = List(KrnlSettings.PRIMARY_PINS) { pinnedApps.getOrNull(it) }
+
+    val stagePins: List<AppEntry?>
+        get() = List(KrnlSettings.MAX_PINS - KrnlSettings.PRIMARY_PINS) { pinnedApps.getOrNull(KrnlSettings.PRIMARY_PINS + it) }
+
+    val nowPlayingTitle: String
+        get() = media.title.ifBlank { settings.lastMediaTitle }
+
+    val nowPlayingArtist: String
+        get() = if (media.title.isNotBlank()) media.artist else settings.lastMediaArtist
+}
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -85,15 +82,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _showHiddenVault = MutableStateFlow(false)
     private val _telemetry = MutableStateFlow(telemetryRepo.snapshot())
     private val _wellbeing = MutableStateFlow(DigitalWellbeingSnapshot())
-    private val _focusSession = MutableStateFlow(FocusSessionState())
     private val _pendingGuardedApp = MutableStateFlow<AppEntry?>(null)
     private val _selectedActionApp = MutableStateFlow<AppEntry?>(null)
 
     private val _events = MutableSharedFlow<LauncherNavEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<LauncherNavEvent> = _events.asSharedFlow()
 
-    private var focusTimerJob: Job? = null
     private var scratchpadSaveJob: Job? = null
+    private var wellbeingJob: Job? = null
 
     private val _scratchpadDraft = MutableStateFlow("")
     val scratchpadDraft: StateFlow<String> = _scratchpadDraft.asStateFlow()
@@ -107,7 +103,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _telemetry,
         _wellbeing,
         mediaRepo.playback,
-        _focusSession,
         _pendingGuardedApp,
         _selectedActionApp
     ) { values ->
@@ -119,12 +114,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val telemetry = values[4] as SystemTelemetry
         val wellbeing = values[5] as DigitalWellbeingSnapshot
         val media = values[6] as MediaPlaybackInfo
-        val focus = values[7] as FocusSessionState
-        val pendingGuarded = values[8] as AppEntry?
-        val actionApp = values[9] as AppEntry?
+        val pendingGuarded = values[7] as AppEntry?
+        val actionApp = values[8] as AppEntry?
 
         val appByKey = apps.associateBy { it.key }
-        val pinned = settings.pinnedKeys.mapNotNull { appByKey[it] }.take(8)
+        val pinned = settings.pinnedKeys.mapNotNull { appByKey[it] }.take(KrnlSettings.MAX_PINS)
+
+        val stage = StageResolver.resolve(
+            mode = settings.playerMode,
+            isPlaying = media.isPlaying,
+            lastPlayedAtMs = settings.lastMediaAtMs,
+            nowMs = System.currentTimeMillis()
+        )
+
+        val visiblePinKeys = buildSet {
+            pinned.take(KrnlSettings.PRIMARY_PINS).forEach { add(it.packageName) }
+            if (stage == StageState.APPS) pinned.drop(KrnlSettings.PRIMARY_PINS).forEach { add(it.packageName) }
+        }
+        val appByPackage = apps.filterNot { it.isWorkProfile }.associateBy { it.packageName }
+        val usual = wellbeing.usualPackages
+            .asSequence()
+            .filterNot { it in visiblePinKeys || it in settings.suggestionBlocklist }
+            .mapNotNull { appByPackage[it] }
+            .filterNot { settings.hiddenKeys.contains(it.key) }
+            .take(4)
+            .toList()
+
         val cliResult = CommandParser.parse(query)
 
         val visibleApps = if (showHidden) {
@@ -133,7 +148,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             apps.filterNot { settings.hiddenKeys.contains(it.key) }
         }
 
-        val filtered = if (query.isBlank() || query.trimStart().startsWith(">") || query.trimStart().startsWith("/") || query.trimStart().startsWith("=")) {
+        val trimmedQuery = query.trimStart()
+        val filtered = if (query.isBlank() || trimmedQuery.startsWith(">") || trimmedQuery.startsWith("/") || trimmedQuery.startsWith("=")) {
             visibleApps.sortedBy { it.displayLabel(settings.aliases).lowercase() }
         } else {
             visibleApps
@@ -156,6 +172,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             settings = settings,
             allApps = apps,
             pinnedApps = pinned,
+            usualApps = usual,
             filteredApps = filtered,
             query = query,
             cliResult = cliResult,
@@ -163,7 +180,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             telemetry = telemetry,
             wellbeing = wellbeing,
             media = media,
-            focusSession = focus,
+            stage = stage,
             pendingGuardedApp = pendingGuarded,
             selectedActionApp = actionApp
         )
@@ -190,6 +207,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        viewModelScope.launch {
+            var wasPlaying = false
+            mediaRepo.playback.collect { info ->
+                if (info.title.isNotBlank() && (info.isPlaying || wasPlaying)) {
+                    settingsRepo.recordMedia(info.title, info.artist, info.packageName, System.currentTimeMillis())
+                }
+                wasPlaying = info.isPlaying && info.title.isNotBlank()
+            }
+        }
         mediaRepo.refreshSessions()
     }
 
@@ -209,9 +235,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun refreshWellbeing(apps: List<AppEntry>) {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (wellbeingJob?.isActive == true) return
+        wellbeingJob = viewModelScope.launch(Dispatchers.IO) {
             val labels = apps.associate { it.packageName to it.label }
-            _wellbeing.value = usageRepo.snapshotToday(labels)
+            val launchable = apps.mapTo(HashSet()) { it.packageName }
+            _wellbeing.value = usageRepo.snapshotToday(labels, launchable)
         }
     }
 
@@ -224,7 +252,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             !trimmed.startsWith(">") &&
             !trimmed.startsWith("/") &&
             !trimmed.startsWith("=") &&
-            state.cliResult is CliResult.None
+            CommandParser.parse(trimmed) is CliResult.None
         ) {
             val matches = computeInstantMatches(trimmed, state)
             if (matches.size == 1) {
@@ -250,18 +278,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun submitQuery() {
         val state = uiState.value
         when (val result = state.cliResult) {
-            is CliResult.StartFocus -> {
-                startFocusSession(result.minutes)
-                _query.value = ""
-                _events.tryEmit(LauncherNavEvent.Toast("Focus started · ${result.minutes}m"))
-                _events.tryEmit(LauncherNavEvent.CloseOverlays)
-            }
-            is CliResult.StopFocus -> {
-                stopFocusSession()
-                _query.value = ""
-                _events.tryEmit(LauncherNavEvent.Toast("Focus stopped"))
-                _events.tryEmit(LauncherNavEvent.CloseOverlays)
-            }
             is CliResult.SwitchTheme -> {
                 setTheme(result.themeId)
                 _query.value = ""
@@ -301,11 +317,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun requestLaunch(app: AppEntry) {
-        val settings = uiState.value.settings
-        val isGuarded = settings.guardedKeys.contains(app.key) ||
-            (_focusSession.value.isActive && !settings.pinnedKeys.contains(app.key))
-
-        if (isGuarded) {
+        if (uiState.value.settings.guardedKeys.contains(app.key)) {
             _pendingGuardedApp.value = app
         } else {
             appRepo.launch(app)
@@ -323,7 +335,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (_pendingGuardedApp.value != null) {
             _pendingGuardedApp.value = null
             viewModelScope.launch { settingsRepo.recordGuardedResisted() }
-            _events.tryEmit(LauncherNavEvent.Toast("Impulse blocked · Stay focused"))
+            _events.tryEmit(LauncherNavEvent.Toast("Skipped · nice"))
         }
     }
 
@@ -339,6 +351,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun movePin(app: AppEntry, delta: Int) = viewModelScope.launch { settingsRepo.movePin(app.key, delta) }
     fun toggleHidden(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleHidden(app.key) }
     fun toggleGuarded(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleGuarded(app.key) }
+    fun toggleSuggestionBlocked(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleSuggestionBlocked(app.packageName) }
     fun setAlias(app: AppEntry, alias: String) = viewModelScope.launch { settingsRepo.setAlias(app.key, alias) }
 
     fun openAppInfo(app: AppEntry) = appRepo.openAppInfo(app)
@@ -347,42 +360,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun openDefaultHomeSettings() = appRepo.openDefaultHomeSettings()
     fun openUsageAccessSettings() = usageRepo.openUsageAccessSettings()
 
-    // Media controls
-    fun mediaTogglePlayPause() = mediaRepo.togglePlayPause()
+    fun mediaTogglePlayPause() {
+        val media = uiState.value.media
+        if (media.hasActiveSession) mediaRepo.togglePlayPause() else mediaRepo.resume()
+    }
+
+    fun mediaResume() = mediaRepo.resume()
     fun mediaSkipNext() = mediaRepo.skipNext()
     fun mediaSkipPrevious() = mediaRepo.skipPrevious()
-    fun mediaOpenActivePlayer() = mediaRepo.openActivePlayer()
+    fun mediaOpenPlayer() = mediaRepo.openPlayer(uiState.value.settings.lastMediaPackage)
     fun openNotificationAccessSettings() = mediaRepo.openNotificationAccessSettings()
-
-    // Focus Pomodoro Engine
-    fun startFocusSession(minutes: Int) {
-        focusTimerJob?.cancel()
-        val totalSec = (minutes.coerceIn(1, 180)) * 60
-        _focusSession.value = FocusSessionState(
-            isActive = true,
-            totalSeconds = totalSec,
-            remainingSeconds = totalSec
-        )
-        focusTimerJob = viewModelScope.launch {
-            while (_focusSession.value.isActive && _focusSession.value.remainingSeconds > 0) {
-                delay(1000L)
-                val current = _focusSession.value
-                val next = (current.remainingSeconds - 1).coerceAtLeast(0)
-                if (next == 0) {
-                    _focusSession.value = FocusSessionState(isActive = false, totalSeconds = totalSec, remainingSeconds = 0)
-                    settingsRepo.recordFocusCompleted()
-                    _events.tryEmit(LauncherNavEvent.Toast("Focus complete · +1 session"))
-                } else {
-                    _focusSession.value = current.copy(remainingSeconds = next)
-                }
-            }
-        }
-    }
-
-    fun stopFocusSession() {
-        focusTimerJob?.cancel()
-        _focusSession.value = FocusSessionState(isActive = false)
-    }
 
     fun onScratchpadChange(text: String) {
         _scratchpadDraft.value = text
@@ -393,10 +380,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // Settings mutators
     fun setTheme(themeId: KrnlThemeId) = viewModelScope.launch { settingsRepo.setTheme(themeId) }
     fun setHaptics(enabled: Boolean) = viewModelScope.launch { settingsRepo.setHaptics(enabled) }
     fun setAutoLaunchSingleMatch(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAutoLaunchSingleMatch(enabled) }
     fun setShowNetworkSpeed(enabled: Boolean) = viewModelScope.launch { settingsRepo.setShowNetworkSpeed(enabled) }
     fun setGuardDelaySeconds(seconds: Int) = viewModelScope.launch { settingsRepo.setGuardDelaySeconds(seconds) }
+    fun setDailyBudgetMinutes(minutes: Int) = viewModelScope.launch { settingsRepo.setDailyBudgetMinutes(minutes) }
+    fun setPlayerMode(mode: PlayerMode) = viewModelScope.launch { settingsRepo.setPlayerMode(mode) }
 }

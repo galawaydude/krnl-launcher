@@ -28,6 +28,22 @@ data class SystemTelemetry(
 
     val formattedUpSpeed: String
         get() = formatSpeed(txBytesPerSec)
+
+    val compactDown: String
+        get() = compactSpeed(rxBytesPerSec)
+
+    val compactUp: String
+        get() = compactSpeed(txBytesPerSec)
+}
+
+fun compactSpeed(bytesPerSec: Long): String {
+    val b = bytesPerSec.coerceAtLeast(0L)
+    return when {
+        b >= 1_048_576L * 100 -> "${b / 1_048_576L}M"
+        b >= 1_048_576L -> String.format(Locale.US, "%.1fM", b / 1_048_576f)
+        b >= 1_024L -> "${b / 1_024L}K"
+        else -> "${b}B"
+    }
 }
 
 private fun formatSpeed(bytesPerSec: Long): String {

@@ -46,6 +46,8 @@ fun AppActionOverlay(
     onMovePin: (Int) -> Unit,
     onToggleGuarded: () -> Unit,
     onToggleHidden: () -> Unit,
+    isSuggestionBlocked: Boolean,
+    onToggleSuggestion: () -> Unit,
     onSaveAlias: (String) -> Unit,
     onOpenInfo: () -> Unit,
     onUninstall: () -> Unit
@@ -91,7 +93,6 @@ fun AppActionOverlay(
                 color = colors.textMuted
             )
 
-            // Inline Alias Editor
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -132,7 +133,6 @@ fun AppActionOverlay(
                 )
             }
 
-            // Pin + Reorder Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -165,13 +165,12 @@ fun AppActionOverlay(
                 }
             }
 
-            // Distraction Controls Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 KrnlChipButton(
-                    label = if (isGuarded) "REMOVE SHIELD" else "GUARD [SHIELD]",
+                    label = if (isGuarded) "REMOVE PAUSE" else "MINDFUL PAUSE",
                     highlighted = isGuarded,
                     onClick = {
                         Haptics.click(context, haptics)
@@ -191,7 +190,16 @@ fun AppActionOverlay(
                 )
             }
 
-            // System Actions Row
+            KrnlChipButton(
+                label = if (isSuggestionBlocked) "ALLOW IN USUALLY NOW" else "DON'T SUGGEST",
+                onClick = {
+                    Haptics.click(context, haptics)
+                    onToggleSuggestion()
+                    onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -226,7 +234,7 @@ fun AppActionOverlay(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "[ CLOSE ]",
+                    text = "CLOSE",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = colors.textMuted
                 )

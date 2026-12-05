@@ -24,11 +24,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -60,8 +63,13 @@ fun AppDrawerScreen(
     onToggleHiddenVault: () -> Unit,
     onLaunchApp: (AppEntry) -> Unit,
     onLongPressApp: (AppEntry) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    autoFocusSearch: Boolean = false
 ) {
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(autoFocusSearch) {
+        if (autoFocusSearch) runCatching { searchFocus.requestFocus() }
+    }
     val colors = LocalKrnlColors.current
     val context = LocalContext.current
     val haptics = state.settings.hapticsEnabled
@@ -99,7 +107,7 @@ fun AppDrawerScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             SectionHeader(
-                tag = if (state.showHiddenVault) "VAULT" else "BIN",
+                tag = if (state.showHiddenVault) "VAULT" else "APPS",
                 title = if (state.showHiddenVault) "HIDDEN APPS" else "ALL APPS",
                 trailing = "${state.filteredApps.size}",
                 activeLed = state.showHiddenVault,
@@ -117,7 +125,6 @@ fun AppDrawerScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        // Command Palette / Fuzzy Search Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -152,7 +159,7 @@ fun AppDrawerScreen(
                         Haptics.click(context, haptics)
                         onSubmitQuery()
                     }),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus)
                 )
             }
             if (state.query.isNotEmpty()) {
@@ -180,7 +187,6 @@ fun AppDrawerScreen(
             }
         }
 
-        // Inline CLI / Calculator Result Card
         if (state.cliResult !is CliResult.None) {
             Spacer(Modifier.height(10.dp))
             CliResultCard(
@@ -194,7 +200,6 @@ fun AppDrawerScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        // Main App List + A-Z Thumb Scrubber
         Row(modifier = Modifier.weight(1f)) {
             if (state.filteredApps.isEmpty()) {
                 Box(
@@ -285,7 +290,6 @@ fun AppDrawerScreen(
                 }
             }
 
-            // A-Z Scrubber (shown when not searching)
             if (state.query.isBlank() && alphabetIndex.size > 4) {
                 Spacer(Modifier.width(6.dp))
                 Column(
@@ -333,7 +337,7 @@ private fun CliResultCard(
         when (result) {
             is CliResult.CalcOutput -> {
                 Text(
-                    text = "// CALC RESULT",
+                    text = "RESULT",
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.accent
                 )
@@ -346,7 +350,7 @@ private fun CliResultCard(
             }
             is CliResult.InfoMessage -> {
                 Text(
-                    text = "// ${result.title}",
+                    text = result.title,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.accent
                 )
@@ -361,11 +365,9 @@ private fun CliResultCard(
             }
             else -> {
                 val label = when (result) {
-                    is CliResult.StartFocus -> "ARM DEEP FOCUS (${result.minutes} MIN)"
-                    is CliResult.StopFocus -> "TERMINATE ACTIVE FOCUS SESSION"
                     is CliResult.SwitchTheme -> "SWITCH THEME -> ${result.themeId.displayName}"
                     is CliResult.ToggleHiddenVault -> "TOGGLE HIDDEN APPS VAULT"
-                    is CliResult.OpenSystemDeck -> "OPEN WELLBEING & FOCUS"
+                    is CliResult.OpenSystemDeck -> "OPEN SCREEN TIME"
                     is CliResult.OpenSettings -> "OPEN SETTINGS"
                     else -> "EXECUTE"
                 }
