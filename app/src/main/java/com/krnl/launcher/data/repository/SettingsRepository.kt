@@ -108,6 +108,13 @@ class SettingsRepository(private val context: Context) {
         return ok
     }
 
+    suspend fun setSlot(index: Int, appKey: String) {
+        context.krnlDataStore.edit { prefs ->
+            prefs[Keys.PINNED_LIST] = encodePins(PinSlots.set(decodePins(prefs[Keys.PINNED_LIST]), index, appKey, KrnlSettings.MAX_PINS))
+            prefs[Keys.HAS_INIT_DEFAULTS] = true
+        }
+    }
+
     suspend fun unpin(appKey: String) {
         context.krnlDataStore.edit { prefs ->
             prefs[Keys.PINNED_LIST] = encodePins(PinSlots.remove(decodePins(prefs[Keys.PINNED_LIST]), appKey, KrnlSettings.MAX_PINS))

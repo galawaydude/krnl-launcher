@@ -133,11 +133,13 @@ class MediaRepository(private val context: Context) {
         else -> false
     }
 
-    private fun appLabel(pkg: String): String = labelCache.getOrPut(pkg) {
-        runCatching {
-            val pm = context.packageManager
-            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-        }.getOrDefault("")
+    private fun appLabel(pkg: String): String = synchronized(labelCache) {
+        labelCache.getOrPut(pkg) {
+            runCatching {
+                val pm = context.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault("")
+        }
     }
 
     private fun emitCurrentState() {
@@ -167,6 +169,10 @@ class MediaRepository(private val context: Context) {
             artist = artist,
             packageName = controller.packageName
         )
+    }
+
+    fun trimCaches() {
+        synchronized(labelCache) { labelCache.clear() }
     }
 
     fun togglePlayPause() {

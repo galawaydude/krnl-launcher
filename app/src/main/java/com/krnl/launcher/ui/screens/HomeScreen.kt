@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.krnl.launcher.data.model.AppEntry
+import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.domain.StageState
 import com.krnl.launcher.ui.LauncherUiState
 import com.krnl.launcher.ui.components.DateTile
@@ -77,6 +78,7 @@ fun HomeScreen(
     onMediaNext: () -> Unit,
     onMediaOpenPlayer: () -> Unit,
     isVisible: Boolean,
+    onPickSlot: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -107,7 +109,8 @@ fun HomeScreen(
     }
 
     @Composable
-    fun Pin(app: AppEntry?, accent: Boolean, mod: Modifier) {
+    fun Pin(index: Int, accent: Boolean, mod: Modifier) {
+        val app = state.pinSlots[index]
         PinTile(
             app = app,
             displayName = app?.displayLabel(aliases).orEmpty(),
@@ -115,7 +118,10 @@ fun HomeScreen(
             guarded = app != null && state.settings.guardedKeys.contains(app.key),
             onClick = { app?.let(launch) },
             onLongClick = { app?.let(longPress) },
-            onEmptyClick = openDrawer,
+            onEmptyClick = {
+                Haptics.tick(context, haptics)
+                onPickSlot(index)
+            },
             modifier = mod
         )
     }
@@ -184,14 +190,13 @@ fun HomeScreen(
                     label = "stage"
                 ) { showApps ->
                     if (showApps) {
-                        val quad = state.stagePins
                         val cellW = (stageW - Gap) / 2
                         val cellH = (stageH - Gap) / 2
                         Column(verticalArrangement = Arrangement.spacedBy(Gap)) {
                             for (row in 0 until 2) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(Gap)) {
                                     for (col in 0 until 2) {
-                                        Pin(quad[row * 2 + col], false, Modifier.size(cellW, cellH))
+                                        Pin(KrnlSettings.PRIMARY_PINS + row * 2 + col, false, Modifier.size(cellW, cellH))
                                     }
                                 }
                             }
@@ -230,8 +235,8 @@ fun HomeScreen(
                     }
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Gap)) {
-                    Pin(state.primaryPins[0], false, Modifier.weight(1f).fillMaxWidth())
-                    Pin(state.primaryPins[1], true, Modifier.weight(1f).fillMaxWidth())
+                    Pin(0, false, Modifier.weight(1f).fillMaxWidth())
+                    Pin(1, true, Modifier.weight(1f).fillMaxWidth())
                 }
             }
 
@@ -250,9 +255,9 @@ fun HomeScreen(
             for (row in 0 until 2) {
                 Row(modifier = Modifier.height(appRowH), horizontalArrangement = Arrangement.spacedBy(Gap)) {
                     val base = 2 + row * 3
-                    Pin(state.primaryPins[base], false, Modifier.width(two).fillMaxHeight())
-                    Pin(state.primaryPins[base + 1], false, Modifier.width(two).fillMaxHeight())
-                    Pin(state.primaryPins[base + 2], false, Modifier.weight(1f).fillMaxHeight())
+                    Pin(base, false, Modifier.width(two).fillMaxHeight())
+                    Pin(base + 1, false, Modifier.width(two).fillMaxHeight())
+                    Pin(base + 2, false, Modifier.weight(1f).fillMaxHeight())
                 }
             }
 

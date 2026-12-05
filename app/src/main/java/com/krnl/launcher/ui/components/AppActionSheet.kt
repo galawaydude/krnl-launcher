@@ -44,6 +44,7 @@ fun AppActionOverlay(
     onDismiss: () -> Unit,
     onTogglePin: () -> Unit,
     onMovePin: (Int) -> Unit,
+    onReplace: (Int) -> Unit,
     onToggleGuarded: () -> Unit,
     onToggleHidden: () -> Unit,
     onSaveAlias: (String) -> Unit,
@@ -135,8 +136,21 @@ fun AppActionOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (isPinned) {
+                    KrnlChipButton(
+                        label = "REPLACE…",
+                        highlighted = true,
+                        onClick = {
+                            Haptics.click(context, haptics)
+                            val slot = settings.pinnedKeys.indexOf(app.key)
+                            onDismiss()
+                            if (slot >= 0) onReplace(slot)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 KrnlChipButton(
-                    label = if (isPinned) "UNPIN HOME" else "PIN TO HOME",
+                    label = if (isPinned) "UNPIN" else "PIN TO HOME",
                     highlighted = !isPinned,
                     onClick = {
                         Haptics.click(context, haptics)

@@ -66,7 +66,8 @@ fun AppDrawerScreen(
     onLaunchApp: (AppEntry) -> Unit,
     onLongPressApp: (AppEntry) -> Unit,
     modifier: Modifier = Modifier,
-    autoFocusSearch: Boolean = false
+    autoFocusSearch: Boolean = false,
+    pickingSlot: Int? = null
 ) {
     val searchFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -114,8 +115,16 @@ fun AppDrawerScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             SectionHeader(
-                tag = if (state.showHiddenVault) "VAULT" else "APPS",
-                title = if (state.showHiddenVault) "HIDDEN APPS" else "ALL APPS",
+                tag = when {
+                    pickingSlot != null -> "TILE ${pickingSlot + 1}"
+                    state.showHiddenVault -> "VAULT"
+                    else -> "APPS"
+                },
+                title = when {
+                    pickingSlot != null -> "CHOOSE AN APP"
+                    state.showHiddenVault -> "HIDDEN APPS"
+                    else -> "ALL APPS"
+                },
                 trailing = "${state.filteredApps.size}",
                 activeLed = state.showHiddenVault,
                 modifier = Modifier.weight(1f)

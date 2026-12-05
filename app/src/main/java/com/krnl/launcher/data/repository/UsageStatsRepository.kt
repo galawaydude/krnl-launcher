@@ -97,6 +97,10 @@ class UsageStatsRepository(private val context: Context) {
     @Volatile
     private var history: History? = null
 
+    fun trimCaches() {
+        history = null
+    }
+
     fun snapshotToday(labelByPackage: Map<String, String>): DigitalWellbeingSnapshot {
         val manager = usageStatsManager
         if (!hasUsagePermission() || manager == null) {

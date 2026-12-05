@@ -386,6 +386,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             if (!ok) _events.tryEmit(LauncherNavEvent.Toast("Home is full · unpin a tile first"))
         }
     }
+    fun setSlot(index: Int, app: AppEntry) = viewModelScope.launch {
+        if (uiState.value.settings.hiddenKeys.contains(app.key)) settingsRepo.toggleHidden(app.key)
+        settingsRepo.setSlot(index, app.key)
+        _query.value = ""
+        _showHiddenVault.value = false
+    }
+
+    fun setQueryOnly(newQuery: String) {
+        _query.value = newQuery
+    }
+
     fun movePin(app: AppEntry, delta: Int) = viewModelScope.launch { settingsRepo.movePin(app.key, delta) }
     fun toggleHidden(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleHidden(app.key) }
     fun toggleGuarded(app: AppEntry) = viewModelScope.launch { settingsRepo.toggleGuarded(app.key) }

@@ -84,6 +84,23 @@ class HomeLogicTest {
     }
 
     @Test
+    fun replacingATilePutsTheAppInThatExactSlot() {
+        assertEquals(listOf("phone", "msgs", "whatsapp"), PinSlots.set(listOf("phone", "msgs", "photos"), 2, "whatsapp", 12))
+        assertEquals(listOf("phone", "-", "-", "-", "-", "whatsapp"), PinSlots.set(listOf("phone"), 5, "whatsapp", 12))
+    }
+
+    @Test
+    fun replacingWithAnAlreadyPinnedAppSwapsTheTwo() {
+        assertEquals(listOf("photos", "msgs", "phone"), PinSlots.set(listOf("phone", "msgs", "photos"), 2, "phone", 12))
+        assertEquals(listOf("msgs"), PinSlots.set(listOf("-", "msgs"), 0, "msgs", 12))
+    }
+
+    @Test
+    fun replacingOutOfRangeIsIgnored() {
+        assertEquals(listOf("a"), PinSlots.set(listOf("a"), 12, "b", 12))
+    }
+
+    @Test
     fun normalizeDropsDuplicatesBlanksAndTrailingGaps() {
         assertEquals(listOf("a", "-", "b"), PinSlots.normalize(listOf("a", "a", "b", "", "-"), 12))
         assertEquals(listOf("a"), PinSlots.normalize(listOf("a", "b", "c"), 1))

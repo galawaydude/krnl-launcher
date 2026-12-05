@@ -59,6 +59,17 @@ object PinSlots {
         }
     }
 
+    fun set(slots: List<String>, index: Int, key: String, max: Int): List<String> {
+        if (index !in 0 until max) return normalize(slots, max)
+        val current = normalize(slots, max).toMutableList()
+        while (current.size <= index) current += EMPTY
+        val previous = current[index]
+        val existing = current.indexOf(key)
+        if (existing >= 0 && existing != index) current[existing] = previous
+        current[index] = key
+        return normalize(current, max)
+    }
+
     fun remove(slots: List<String>, key: String, max: Int): List<String> =
         normalize(slots.map { if (it == key) EMPTY else it }, max)
 

@@ -33,6 +33,14 @@ class KrnlApplication : Application() {
         usageStatsRepository = UsageStatsRepository(this)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            usageStatsRepository.trimCaches()
+            mediaRepository.trimCaches()
+        }
+    }
+
     override fun onTerminate() {
         appRepository.cleanup()
         mediaRepository.cleanup()

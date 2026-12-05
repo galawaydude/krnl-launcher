@@ -107,6 +107,7 @@ private fun KrnlLauncherRoot(
 
     var showDrawer by remember { mutableStateOf(false) }
     var drawerFocusSearch by remember { mutableStateOf(false) }
+    var pickSlot by remember { mutableStateOf<Int?>(null) }
     var showWellbeingDeck by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
@@ -140,7 +141,7 @@ private fun KrnlLauncherRoot(
 
     LaunchedEffect(isResumed) {
         while (isResumed) {
-            delay(25_000L)
+            delay(60_000L)
             viewModel.refreshTelemetry()
         }
     }
@@ -154,6 +155,7 @@ private fun KrnlLauncherRoot(
                     showWellbeingDeck = true
                 }
                 LauncherNavEvent.CloseOverlays -> {
+                    pickSlot = null
                     showDrawer = false
                     showWellbeingDeck = false
                     showSettings = false
@@ -186,7 +188,10 @@ private fun KrnlLauncherRoot(
             state.pendingGuardedApp != null -> viewModel.resistGuardedLaunch()
             state.selectedActionApp != null -> viewModel.dismissAppActions()
             state.query.isNotEmpty() -> viewModel.clearQuery()
-            showDrawer -> showDrawer = false
+            showDrawer -> {
+                pickSlot = null
+                showDrawer = false
+            }
             showWellbeingDeck -> showWellbeingDeck = false
         }
     }
@@ -201,10 +206,12 @@ private fun KrnlLauncherRoot(
             onLaunchApp = viewModel::requestLaunch,
             onLongPressApp = viewModel::openAppActions,
             onOpenDrawer = {
+                pickSlot = null
                 drawerFocusSearch = false
                 showDrawer = true
             },
             onOpenSearch = {
+                pickSlot = null
                 drawerFocusSearch = true
                 showDrawer = true
             },
@@ -217,7 +224,13 @@ private fun KrnlLauncherRoot(
             onMediaPlayPause = viewModel::mediaTogglePlayPause,
             onMediaNext = viewModel::mediaSkipNext,
             onMediaOpenPlayer = viewModel::mediaOpenPlayer,
-            isVisible = isResumed && !showDrawer && !showSettings && !showWellbeingDeck
+            isVisible = isResumed && !showDrawer && !showSettings && !showWellbeingDeck,
+            onPickSlot = { slot ->
+                viewModel.clearQuery()
+                pickSlot = slot
+                drawerFocusSearch = true
+                showDrawer = true
+            }
         )
 
         AnimatedVisibility(
@@ -225,23 +238,41 @@ private fun KrnlLauncherRoot(
             enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it / 3 }) + fadeOut()
         ) {
+            val picking = pickSlot
             AppDrawerScreen(
                 state = state,
                 onClose = {
                     viewModel.clearQuery()
+                    pickSlot = null
                     showDrawer = false
                 },
-                onQueryChange = viewModel::onQueryChange,
-                onSubmitQuery = viewModel::submitQuery,
+                onQueryChange = if (picking != null) viewModel::setQueryOnly else viewModel::onQueryChange,
+                onSubmitQuery = {
+                    if (picking != null) {
+                        state.filteredApps.firstOrNull()?.let { app ->
+                            viewModel.setSlot(picking, app)
+                            pickSlot = null
+                            showDrawer = false
+                        }
+                    } else {
+                        viewModel.submitQuery()
+                    }
+                },
                 onClearQuery = viewModel::clearQuery,
                 onToggleHiddenVault = viewModel::toggleHiddenVault,
                 onLaunchApp = { app ->
-                    viewModel.requestLaunch(app)
-                    viewModel.clearQuery()
+                    if (picking != null) {
+                        viewModel.setSlot(picking, app)
+                        pickSlot = null
+                    } else {
+                        viewModel.requestLaunch(app)
+                        viewModel.clearQuery()
+                    }
                     showDrawer = false
                 },
-                onLongPressApp = viewModel::openAppActions,
-                autoFocusSearch = drawerFocusSearch
+                onLongPressApp = { app -> if (picking == null) viewModel.openAppActions(app) },
+                autoFocusSearch = drawerFocusSearch,
+                pickingSlot = picking
             )
         }
 
@@ -272,6 +303,12 @@ private fun KrnlLauncherRoot(
                 onDismiss = viewModel::dismissAppActions,
                 onTogglePin = { viewModel.togglePin(actionApp) },
                 onMovePin = { delta -> viewModel.movePin(actionApp, delta) },
+                onReplace = { slot ->
+                    viewModel.clearQuery()
+                    pickSlot = slot
+                    drawerFocusSearch = true
+                    showDrawer = true
+                },
                 onToggleGuarded = { viewModel.toggleGuarded(actionApp) },
                 onToggleHidden = { viewModel.toggleHidden(actionApp) },
                 onSaveAlias = { alias -> viewModel.setAlias(actionApp, alias) },
