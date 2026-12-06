@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import androidx.compose.runtime.Immutable
+import com.krnl.launcher.domain.BreakStats
 import com.krnl.launcher.domain.HourlyBuckets
 import com.krnl.launcher.domain.Intervals
 import java.time.LocalDate
@@ -36,10 +37,14 @@ data class DigitalWellbeingSnapshot(
     val hourlyMs: List<Long> = List(24) { 0L },
     val avgSoFarMs: Long = 0L,
     val historyDays: Int = 0,
-    val currentHour: Int = 0
+    val currentHour: Int = 0,
+    val longestBreakMs: Long = 0L
 ) {
     val formattedTotal: String
         get() = formatDuration(totalScreenTimeMs)
+
+    val formattedLongestBreak: String
+        get() = formatDuration(longestBreakMs)
 }
 
 fun formatDuration(ms: Long): String {
@@ -162,6 +167,8 @@ class UsageStatsRepository(
             sum / hist.pastDayBuckets.size
         }
 
+        val longestBreakMs = BreakStats.longestBreakMs(merged, nowMs)
+
         return DigitalWellbeingSnapshot(
             hasPermission = true,
             totalScreenTimeMs = totalMs,
@@ -170,7 +177,8 @@ class UsageStatsRepository(
             hourlyMs = hourly.toList(),
             avgSoFarMs = avgSoFar,
             historyDays = hist.pastDayBuckets.size,
-            currentHour = now.hour
+            currentHour = now.hour,
+            longestBreakMs = longestBreakMs
         )
     }
 

@@ -1,7 +1,10 @@
 package com.krnl.launcher
 
+import android.app.WallpaperManager
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -10,381 +13,342 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import com.krnl.launcher.ui.lumia.Glyph
+import com.krnl.launcher.ui.lumia.GlyphIcon
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.krnl.launcher.ui.LauncherNavEvent
-import com.krnl.launcher.ui.LauncherViewModel
-import com.krnl.launcher.ui.components.AppActionOverlay
-import com.krnl.launcher.ui.components.GuardedPauseOverlay
-import com.krnl.launcher.ui.screens.AppDrawerScreen
-import com.krnl.launcher.ui.screens.HomeScreen
-import com.krnl.launcher.ui.screens.SettingsOverlay
-import com.krnl.launcher.ui.screens.SystemDeckScreen
-import com.krnl.launcher.ui.theme.KrnlText
-import com.krnl.launcher.ui.theme.KrnlTheme
-import com.krnl.launcher.ui.theme.KrnlType
-import com.krnl.launcher.ui.theme.LocalKrnlColors
-import com.krnl.launcher.ui.theme.paletteFor
+import com.krnl.launcher.ui.StartViewModel
+import com.krnl.launcher.ui.lumia.AppListScreen
+import com.krnl.launcher.ui.lumia.LocalMetro
+import com.krnl.launcher.ui.lumia.MetroEase
+import com.krnl.launcher.ui.lumia.MetroTheme
+import com.krnl.launcher.ui.lumia.MetroType
+import com.krnl.launcher.ui.lumia.SettingsScreen
+import com.krnl.launcher.ui.lumia.StartScreen
+import com.krnl.launcher.ui.lumia.metroFor
+import com.krnl.launcher.util.Haptics
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: LauncherViewModel by viewModels()
+    private val viewModel: StartViewModel by viewModels()
+    private val homePresses = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
-            viewModel.onHomePressed()
+            homePresses.tryEmit(Unit)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
         setContent {
-            val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val scratchpad by viewModel.scratchpadDraft.collectAsStateWithLifecycle()
-            val palette = paletteFor(state.settings.themeId)
+            val ui by viewModel.ui.collectAsStateWithLifecycle()
+            val metro = remember(ui.prefs.accent, ui.prefs.light, ui.prefs.appColors) { metroFor(ui.prefs.accent, ui.prefs.light, ui.prefs.appColors) }
 
-            LaunchedEffect(palette.isLight) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (palette.isLight) {
-                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.dark(Color.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (palette.isLight) {
-                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.dark(Color.TRANSPARENT)
-                    }
-                )
+            LaunchedEffect(metro.light) {
+                val style = if (metro.light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT) else SystemBarStyle.dark(Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
 
-            KrnlTheme(themeId = state.settings.themeId) {
-                KrnlLauncherRoot(
-                    viewModel = viewModel,
-                    scratchpad = scratchpad
-                )
+            LaunchedEffect(metro.bg) {
+                val argb = metro.bg.toArgb()
+                window.setBackgroundDrawable(ColorDrawable(argb))
+                if (viewModel.lastWallpaperArgb() != argb) {
+                    withContext(Dispatchers.IO) {
+                        val ok = runCatching {
+                            val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(argb)
+                            WallpaperManager.getInstance(applicationContext)
+                                .setBitmap(bmp, null, false, WallpaperManager.FLAG_SYSTEM)
+                            bmp.recycle()
+                            true
+                        }.getOrDefault(false)
+                        if (ok) viewModel.setLastWallpaperArgb(argb)
+                    }
+                }
+            }
+
+            MetroTheme(metro) {
+                Root(viewModel, homePresses)
             }
         }
     }
 }
 
 @Composable
-private fun KrnlLauncherRoot(
-    viewModel: LauncherViewModel,
-    scratchpad: String
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val drawer by viewModel.drawerState.collectAsStateWithLifecycle()
-    val colors = LocalKrnlColors.current
-    val lifecycleOwner = LocalLifecycleOwner.current
+private fun Root(vm: StartViewModel, homePresses: MutableSharedFlow<Unit>) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val metro = LocalMetro.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val lifecycle = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val pager = rememberPagerState(pageCount = { 2 })
+    val insets = WindowInsets.safeDrawing
+    val top = with(density) { insets.getTop(this).toDp() }
+    val systemBottom = with(density) { insets.getBottom(this).toDp() }
+    val bottom = systemBottom + NAV_BAR
 
-    var showDrawer by remember { mutableStateOf(false) }
-    var drawerFocusSearch by remember { mutableStateOf(false) }
-    var pickSlot by remember { mutableStateOf<Int?>(null) }
-    var showWellbeingDeck by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var toastMessage by remember { mutableStateOf<String?>(null) }
-    var isResumed by remember { mutableStateOf(true) }
+    var editKey by remember { mutableStateOf<String?>(null) }
+    var settings by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    var exiting by remember { mutableStateOf(false) }
+    var entering by remember { mutableIntStateOf(0) }
+    var listReset by remember { mutableIntStateOf(0) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    var searchNow by remember { mutableStateOf(false) }
 
-    LaunchedEffect(showDrawer) {
-        viewModel.setDrawerOpen(showDrawer)
+    fun closeAll() {
+        picking = false
+        settings = false
+        editKey = null
     }
 
-    LaunchedEffect(showWellbeingDeck) {
-        if (showWellbeingDeck) viewModel.refreshTelemetry(includeSystemStats = true)
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    isResumed = true
-                    viewModel.refreshTelemetry(includeSystemStats = showWellbeingDeck)
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_RESUME -> if (exiting) {
+                    exiting = false
+                    entering++
                 }
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    isResumed = false
+                Lifecycle.Event.ON_STOP -> {
+                    editKey = null
+                    picking = false
+                    if (pager.currentPage != 0) scope.launch { pager.scrollToPage(0) }
                 }
                 else -> Unit
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        lifecycle.lifecycle.addObserver(observer)
+        onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
 
-    val homeActive = isResumed && !showDrawer && !showSettings && !showWellbeingDeck
-
-    LaunchedEffect(homeActive, state.settings.showNetworkSpeed) {
-        if (homeActive && state.settings.showNetworkSpeed) {
-            while (true) {
-                delay(2_000L)
-                viewModel.refreshNetworkSpeed()
-            }
-        }
-    }
-
-    LaunchedEffect(isResumed, showWellbeingDeck) {
-        if (!isResumed) return@LaunchedEffect
-        while (true) {
-            delay(60_000L)
-            viewModel.refreshTelemetry(includeSystemStats = showWellbeingDeck)
+    LaunchedEffect(Unit) {
+        homePresses.collect {
+            closeAll()
+            listReset++
+            if (pager.currentPage != 0) pager.animateScrollToPage(0)
         }
     }
 
     LaunchedEffect(Unit) {
-        viewModel.events.collect { event ->
-            when (event) {
-                LauncherNavEvent.OpenSystemDeck -> {
-                    showDrawer = false
-                    showSettings = false
-                    showWellbeingDeck = true
-                }
-                LauncherNavEvent.CloseOverlays -> {
-                    pickSlot = null
-                    showDrawer = false
-                    showWellbeingDeck = false
-                    showSettings = false
-                }
-                LauncherNavEvent.OpenDrawer -> {
-                    showWellbeingDeck = false
-                    showSettings = false
-                    showDrawer = true
-                }
-                LauncherNavEvent.OpenSettings -> {
-                    showDrawer = false
-                    showWellbeingDeck = false
-                    showSettings = true
-                }
-                is LauncherNavEvent.Toast -> toastMessage = event.message
-            }
+        vm.messages.collect { toast = it }
+    }
+
+    LaunchedEffect(toast) {
+        if (toast != null) {
+            delay(2200)
+            toast = null
         }
     }
 
-    LaunchedEffect(toastMessage) {
-        if (toastMessage != null) {
-            delay(2_200L)
-            toastMessage = null
-        }
+    LaunchedEffect(pager.currentPage) {
+        if (pager.currentPage == 1) vm.resolveAllLabels() else listReset++
     }
 
-    BackHandler {
+    BackHandler(enabled = true) {
         when {
-            showSettings -> showSettings = false
-            state.pendingGuardedApp != null -> viewModel.resistGuardedLaunch()
-            state.selectedActionApp != null -> viewModel.dismissAppActions()
-            drawer.query.isNotEmpty() -> viewModel.clearQuery()
-            showDrawer -> {
-                pickSlot = null
-                showDrawer = false
-            }
-            showWellbeingDeck -> showWellbeingDeck = false
+            picking -> picking = false
+            settings -> settings = false
+            editKey != null -> editKey = null
+            pager.currentPage != 0 -> scope.launch { pager.animateScrollToPage(0) }
+            else -> Unit
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bg)
-    ) {
-        HomeScreen(
-            state = state,
-            netSpeedFlow = viewModel.netSpeed,
-            onLaunchApp = viewModel::requestLaunch,
-            onLongPressApp = viewModel::openAppActions,
-            onOpenDrawer = {
-                pickSlot = null
-                drawerFocusSearch = false
-                showDrawer = true
+    Box(Modifier.fillMaxSize().background(metro.bg)) {
+        HorizontalPager(
+            state = pager,
+            userScrollEnabled = editKey == null && !settings,
+            beyondViewportPageCount = 0,
+            key = { it }
+        ) { page ->
+            if (page == 0) {
+                StartScreen(
+                    tiles = ui.tiles,
+                    columns = if (ui.prefs.moreTiles) 6 else 4,
+                    editKey = editKey,
+                    exiting = exiting,
+                    entering = entering,
+                    topInset = top,
+                    bottomInset = bottom,
+                    iconFor = vm::icon,
+                    peekIcon = vm::peekIcon,
+                    onTap = { app, _ ->
+                        if (ui.prefs.haptics) Haptics.tick(context, true)
+                        if (!exiting) {
+                            exiting = true
+                            scope.launch {
+                                delay(300)
+                                vm.launch(app)
+                                delay(1200)
+                                if (exiting && lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                    exiting = false
+                                    entering++
+                                }
+                            }
+                        }
+                    },
+                    onEdit = {
+                        if (it != null && editKey == null && ui.prefs.haptics) Haptics.heavy(context, true)
+                        editKey = it
+                    },
+                    onUnpin = {
+                        vm.unpin(it)
+                        editKey = null
+                    },
+                    onResize = vm::resize,
+                    onMove = vm::move,
+                    onBackgroundLongPress = { settings = true }
+                )
+            } else {
+                AppListScreen(
+                    groups = ui.groups,
+                    pinned = ui.pinned,
+                    topInset = top,
+                    bottomInset = bottom,
+                    iconFor = vm::icon,
+                    peekIcon = vm::peekIcon,
+                    onLaunch = vm::launch,
+                    onPin = {
+                        vm.pin(it)
+                        scope.launch { pager.animateScrollToPage(0) }
+                    },
+                    onUnpin = { vm.unpin(it.key) },
+                    onUninstall = vm::uninstall,
+                    onInfo = vm::appInfo,
+                    onOpenSettings = { settings = true },
+                    resetKey = listReset,
+                    searchNow = searchNow,
+                    onSearchOpened = { searchNow = false }
+                )
+            }
+        }
+
+        NavBar(
+            bottomInset = systemBottom,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            onStart = {
+                when {
+                    editKey != null -> editKey = null
+                    pager.currentPage == 0 -> scope.launch { pager.animateScrollToPage(1) }
+                    else -> scope.launch { pager.animateScrollToPage(0) }
+                }
             },
-            onOpenSearch = {
-                pickSlot = null
-                drawerFocusSearch = true
-                showDrawer = true
-            },
-            onOpenWellbeingDeck = { showWellbeingDeck = true },
-            onGrantUsageAccess = viewModel::openUsageAccessSettings,
-            onGrantNotificationAccess = viewModel::openNotificationAccessSettings,
-            onOpenSettings = { showSettings = true },
-            onTapDate = viewModel::openCalendar,
-            onMediaPrev = viewModel::mediaSkipPrevious,
-            onMediaPlayPause = viewModel::mediaTogglePlayPause,
-            onMediaNext = viewModel::mediaSkipNext,
-            onMediaOpenPlayer = viewModel::mediaOpenPlayer,
-            isVisible = homeActive,
-            onPickSlot = { slot ->
-                viewModel.clearQuery()
-                pickSlot = slot
-                drawerFocusSearch = true
-                showDrawer = true
+            onSearch = {
+                editKey = null
+                searchNow = true
+                scope.launch { pager.animateScrollToPage(1) }
             }
         )
 
         AnimatedVisibility(
-            visible = showDrawer,
-            enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it / 3 }) + fadeOut()
+            visible = settings,
+            enter = fadeIn(tween(120)) + slideInHorizontally(tween(320, easing = MetroEase)) { it / 5 },
+            exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 8 }
         ) {
-            val picking = pickSlot
-            AppDrawerScreen(
-                drawer = drawer,
-                settings = state.settings,
-                onClose = {
-                    viewModel.clearQuery()
-                    pickSlot = null
-                    showDrawer = false
-                },
-                onQueryChange = if (picking != null) viewModel::setQueryOnly else viewModel::onQueryChange,
-                onSubmitQuery = {
-                    if (picking != null) {
-                        drawer.filteredApps.firstOrNull()?.let { app ->
-                            viewModel.setSlot(picking, app)
-                            pickSlot = null
-                            showDrawer = false
-                        }
-                    } else {
-                        viewModel.submitQuery()
-                    }
-                },
-                onClearQuery = viewModel::clearQuery,
-                onToggleHiddenVault = viewModel::toggleHiddenVault,
-                onLaunchApp = { app ->
-                    if (picking != null) {
-                        viewModel.setSlot(picking, app)
-                        pickSlot = null
-                    } else {
-                        viewModel.requestLaunch(app)
-                        viewModel.clearQuery()
-                    }
-                    showDrawer = false
-                },
-                onLongPressApp = { app -> if (picking == null) viewModel.openAppActions(app) },
-                autoFocusSearch = drawerFocusSearch,
-                pickingSlot = picking
+            SettingsScreen(
+                prefs = ui.prefs,
+                topInset = top,
+                bottomInset = bottom,
+                picking = picking,
+                onPicking = { picking = it },
+                onAccent = vm::setAccent,
+                onLight = vm::setLight,
+                onMoreTiles = vm::setMoreTiles,
+                onHaptics = vm::setHaptics,
+                onAppColors = vm::setAppColors,
+                onDefaultHome = vm::openHomeSettings
             )
         }
 
-        AnimatedVisibility(
-            visible = showWellbeingDeck,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            SystemDeckScreen(
-                state = state,
-                scratchpad = scratchpad,
-                onClose = { showWellbeingDeck = false },
-                onScratchpadChange = viewModel::onScratchpadChange,
-                onGrantUsageAccess = viewModel::openUsageAccessSettings,
-                onEnableAudioDeck = viewModel::openNotificationAccessSettings,
-                onOpenSettings = {
-                    showWellbeingDeck = false
-                    showSettings = true
-                }
-            )
-        }
-
-        val actionApp = state.selectedActionApp
-        if (actionApp != null) {
-            AppActionOverlay(
-                app = actionApp,
-                settings = state.settings,
-                onDismiss = viewModel::dismissAppActions,
-                onTogglePin = { viewModel.togglePin(actionApp) },
-                onMovePin = { delta -> viewModel.movePin(actionApp, delta) },
-                onReplace = { slot ->
-                    viewModel.clearQuery()
-                    pickSlot = slot
-                    drawerFocusSearch = true
-                    showDrawer = true
-                },
-                onToggleGuarded = { viewModel.toggleGuarded(actionApp) },
-                onToggleHidden = { viewModel.toggleHidden(actionApp) },
-                onSaveAlias = { alias -> viewModel.setAlias(actionApp, alias) },
-                onOpenInfo = { viewModel.openAppInfo(actionApp) },
-                onUninstall = { viewModel.requestUninstall(actionApp) }
-            )
-        }
-
-        val guardedApp = state.pendingGuardedApp
-        if (guardedApp != null) {
-            GuardedPauseOverlay(
-                app = guardedApp,
-                displayName = guardedApp.displayLabel(state.settings.aliases),
-                delaySeconds = state.settings.guardDelaySeconds,
-                hapticsEnabled = state.settings.hapticsEnabled,
-                onAbort = viewModel::resistGuardedLaunch,
-                onProceed = viewModel::confirmGuardedLaunch
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showSettings,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            SettingsOverlay(
-                settings = state.settings,
-                hasAudioPermission = state.media.hasPermission,
-                hasUsagePermission = state.wellbeing.hasPermission,
-                onClose = { showSettings = false },
-                onSetDefaultLauncher = viewModel::openDefaultHomeSettings,
-                onEnableAudioDeck = viewModel::openNotificationAccessSettings,
-                onEnableUsageAccess = viewModel::openUsageAccessSettings,
-                onSelectTheme = viewModel::setTheme,
-                onToggleNetworkSpeed = viewModel::setShowNetworkSpeed,
-                onToggleHaptics = viewModel::setHaptics,
-                onToggleAutoLaunch = viewModel::setAutoLaunchSingleMatch,
-                onSetGuardDelay = viewModel::setGuardDelaySeconds,
-                onSetBudget = viewModel::setDailyBudgetMinutes,
-                onSetPlayerMode = viewModel::setPlayerMode
-            )
-        }
-
-        AnimatedVisibility(
-            visible = toastMessage != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 78.dp)
-        ) {
-            val msg = toastMessage.orEmpty()
-            Box(
+        toast?.let {
+            BasicText(
+                it,
+                style = MetroType.ListSub.copy(color = metro.bg),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.surfaceElevated)
-                    .border(1.dp, colors.accent, RoundedCornerShape(12.dp))
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottom + 24.dp)
+                    .background(metro.fg)
                     .padding(horizontal = 16.dp, vertical = 10.dp)
-            ) {
-                KrnlText(text = msg, style = KrnlType.labelMedium, color = colors.accent)
-            }
+            )
+        }
+    }
+}
+
+private val NAV_BAR = 48.dp
+
+@Composable
+private fun NavBar(bottomInset: androidx.compose.ui.unit.Dp, onStart: () -> Unit, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+    val metro = LocalMetro.current
+    Box(
+        modifier
+            .fillMaxWidth()
+            .background(metro.bg)
+            .padding(bottom = bottomInset)
+            .height(NAV_BAR)
+    ) {
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .size(NAV_BAR * 1.6f, NAV_BAR)
+                .pointerInput(Unit) { detectTapGestures { onStart() } },
+            contentAlignment = Alignment.Center
+        ) {
+            GlyphIcon(Glyph.LIST, metro.fg, 26.dp, weight = 0.09f)
+        }
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 28.dp)
+                .size(NAV_BAR * 1.6f, NAV_BAR)
+                .pointerInput(Unit) { detectTapGestures { onSearch() } },
+            contentAlignment = Alignment.Center
+        ) {
+            GlyphIcon(Glyph.SEARCH, metro.fg, 26.dp, weight = 0.09f)
         }
     }
 }

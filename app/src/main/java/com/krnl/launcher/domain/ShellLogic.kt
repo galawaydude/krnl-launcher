@@ -185,7 +185,103 @@ sealed interface CliResult {
     data object ToggleHiddenVault : CliResult
     data object OpenSystemDeck : CliResult
     data object OpenSettings : CliResult
+    data object OpenUpiScan : CliResult
+    data object OpenWidgets : CliResult
+    data object EnterTileMode : CliResult
+    data object OpenAi : CliResult
     data class InfoMessage(val title: String, val lines: List<String>) : CliResult
+}
+
+object UnitConverter {
+
+    private val pattern = Regex("""^(-?\d+(?:\.\d+)?)\s*([a-zA-Z°]+)\s+(?:to|in)\s+([a-zA-Z°]+)$""", RegexOption.IGNORE_CASE)
+
+    private val lengthToMeters = mapOf(
+        "mm" to 0.001, "cm" to 0.01, "m" to 1.0, "km" to 1000.0,
+        "in" to 0.0254, "ft" to 0.3048, "yd" to 0.9144, "mi" to 1609.344
+    )
+
+    private val weightToGrams = mapOf(
+        "mg" to 0.001, "g" to 1.0, "kg" to 1000.0, "oz" to 28.349523125, "lb" to 453.59237, "lbs" to 453.59237
+    )
+
+    private val volumeToMl = mapOf(
+        "ml" to 1.0, "l" to 1000.0, "floz" to 29.5735296, "cup" to 236.5882365, "gal" to 3785.411784
+    )
+
+    private val dataToKb = mapOf(
+        "kb" to 1.0, "mb" to 1024.0, "gb" to 1048576.0, "tb" to 1073741824.0
+    )
+
+    private val speedToMs = mapOf(
+        "ms" to 1.0, "kmh" to (1000.0 / 3600.0), "kph" to (1000.0 / 3600.0), "mph" to (1609.344 / 3600.0)
+    )
+
+    fun convert(raw: String): Pair<String, String>? {
+        val m = pattern.matchEntire(raw.trim()) ?: return null
+        val v = m.groupValues[1].toDoubleOrNull() ?: return null
+        val from = normalizeUnit(m.groupValues[2])
+        val to = normalizeUnit(m.groupValues[3])
+        if (from == to) return null
+
+        val temp = convertTemp(v, from, to)
+        if (temp != null) {
+            return "${MathEvaluator.formatResult(v)} ${displayUnit(from)}" to "${MathEvaluator.formatResult(temp)} ${displayUnit(to)}"
+        }
+
+        val tables = listOf(lengthToMeters, weightToGrams, volumeToMl, dataToKb, speedToMs)
+        for (table in tables) {
+            val f = table[from]
+            val t = table[to]
+            if (f != null && t != null) {
+                val res = v * f / t
+                return "${MathEvaluator.formatResult(v)} $from" to "${MathEvaluator.formatResult(res)} $to"
+            }
+        }
+        return null
+    }
+
+    private fun normalizeUnit(u: String): String = when (u.lowercase().removePrefix("°")) {
+        "meter", "meters", "metre", "metres" -> "m"
+        "kilometer", "kilometers", "kilometre", "kilometres", "kms" -> "km"
+        "centimeter", "centimeters" -> "cm"
+        "millimeter", "millimeters" -> "mm"
+        "inch", "inches" -> "in"
+        "foot", "feet" -> "ft"
+        "yard", "yards" -> "yd"
+        "mile", "miles" -> "mi"
+        "gram", "grams" -> "g"
+        "kilogram", "kilograms", "kgs" -> "kg"
+        "pound", "pounds" -> "lb"
+        "ounce", "ounces" -> "oz"
+        "liter", "liters", "litre", "litres" -> "l"
+        "celsius" -> "c"
+        "fahrenheit" -> "f"
+        "kelvin" -> "k"
+        else -> u.lowercase().removePrefix("°")
+    }
+
+    private fun displayUnit(u: String): String = when (u) {
+        "c" -> "°C"
+        "f" -> "°F"
+        "k" -> "K"
+        else -> u
+    }
+
+    private fun convertTemp(v: Double, from: String, to: String): Double? {
+        val c = when (from) {
+            "c" -> v
+            "f" -> (v - 32.0) * 5.0 / 9.0
+            "k" -> v - 273.15
+            else -> return null
+        }
+        return when (to) {
+            "c" -> c
+            "f" -> c * 9.0 / 5.0 + 32.0
+            "k" -> c + 273.15
+            else -> null
+        }
+    }
 }
 
 object CommandParser {
@@ -219,6 +315,10 @@ object CommandParser {
             if (value != null) return CliResult.CalcOutput(trimmed, MathEvaluator.formatResult(value))
         }
 
+        UnitConverter.convert(trimmed)?.let { (expr, formatted) ->
+            return CliResult.CalcOutput(expr, formatted)
+        }
+
         if (!trimmed.startsWith(">") && !trimmed.startsWith("/")) return CliResult.None
 
         val cmdLine = trimmed.drop(1).trim()
@@ -247,6 +347,10 @@ object CommandParser {
             "hidden", "vault" -> CliResult.ToggleHiddenVault
             "sys", "wellbeing", "status" -> CliResult.OpenSystemDeck
             "settings", "config", "cfg" -> CliResult.OpenSettings
+            "pay", "upi", "scan" -> CliResult.OpenUpiScan
+            "widgets", "notes", "write" -> CliResult.OpenWidgets
+            "tile", "layout", "wayland" -> CliResult.EnterTileMode
+            "ai", "ask", "agent" -> CliResult.OpenAi
             "help", "?" -> helpMessage()
             else -> CliResult.InfoMessage(
                 "UNKNOWN COMMAND: $verb",
@@ -259,7 +363,12 @@ object CommandParser {
         title = "KRNL COMMANDS",
         lines = listOf(
             "= 24 * 7         Inline calculator",
-            "> theme <name>   tokyo, braun, obsidian, gruvbox, dracula...",
+            "10 km to mi      Offline unit converter",
+            "> ai             Open native AI agent",
+            "> tile           Wayland tiling layout editor",
+            "> pay            Launch UPI QR scanner",
+            "> notes          Open Write & UPI page",
+            "> theme <name>   tokyo, braun, obsidian, gruvbox...",
             "> hidden         Toggle hidden apps vault",
             "> wellbeing      Open Screen Time details",
             "> settings       Open configuration"

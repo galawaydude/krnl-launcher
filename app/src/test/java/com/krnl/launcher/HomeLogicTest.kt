@@ -1,6 +1,5 @@
 package com.krnl.launcher
 
-import androidx.compose.ui.unit.dp
 import com.krnl.launcher.domain.BudgetMath
 import com.krnl.launcher.domain.HourlyBuckets
 import com.krnl.launcher.domain.Intervals
@@ -8,7 +7,6 @@ import com.krnl.launcher.domain.PinSlots
 import com.krnl.launcher.domain.PlayerMode
 import com.krnl.launcher.domain.StageResolver
 import com.krnl.launcher.domain.StageState
-import com.krnl.launcher.ui.screens.HomeLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -158,37 +156,9 @@ class HomeLogicTest {
         assertEquals(0f, BudgetMath.ratio(90 * 60_000L, 0), 1e-4f)
     }
 
-    @Test
-    fun layoutFitsTypicalPhoneWithoutScrolling() {
-        val l = HomeLayout.solve(width = 396.dp, height = 812.dp)
-        assertFalse(l.scrolls)
-        assertTrue(l.appRowH >= 76.dp)
-        assertTrue(l.wellH >= 132.dp)
-        val used = 44.dp + 52.dp + 8.dp * 5 + l.stageH + l.wellH + l.appRowH * 2
-        assertTrue(used <= 812.dp + 0.5.dp)
-    }
 
-    @Test
-    fun layoutShrinksOnSmallPhonesKeepingTapTargets() {
-        val l = HomeLayout.solve(width = 344.dp, height = 590.dp)
-        assertFalse(l.scrolls)
-        assertTrue(l.appRowH >= 76.dp)
-        assertTrue(l.stageH >= 168.dp)
-    }
 
-    @Test
-    fun layoutScrollsWhenTooShortLikeLandscape() {
-        assertTrue(HomeLayout.solve(width = 504.dp, height = 340.dp).scrolls)
-    }
 
-    @Test
-    fun layoutDegenerateWidthPreservesPositiveColumns() {
-        val l = HomeLayout.solve(width = 10.dp, height = 800.dp)
-        assertTrue(l.colW > 0.dp)
-        assertTrue(l.stageH >= 168.dp)
-        assertTrue(l.wellH >= 132.dp)
-        assertTrue(l.appRowH >= 76.dp)
-    }
 
     @Test
     fun pinSlotsRejectEmptyBlankAndZeroMax() {

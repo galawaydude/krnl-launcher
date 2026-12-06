@@ -4,8 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.krnl.launcher.data.model.KrnlSettings
 import com.krnl.launcher.data.model.KrnlThemeId
+import com.krnl.launcher.domain.NotesLogic
 import com.krnl.launcher.domain.PinSlots
 import com.krnl.launcher.domain.PlayerMode
+import com.krnl.launcher.domain.SplitAxis
+import com.krnl.launcher.domain.TileModule
+import com.krnl.launcher.domain.TileNode
+import com.krnl.launcher.domain.TileTree
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +28,14 @@ class SettingsRepository(context: Context) {
     private fun readSettings(): KrnlSettings {
         val today = LocalDate.now().toString()
         val sameDay = prefs.getString(KEY_STATS_DATE, "") == today
+        val legacyScratch = prefs.getString(KEY_SCRATCHPAD, "") ?: ""
+        val notes = NotesLogic.decode(prefs.getString(KEY_NOTES, null), legacyScratch)
+        val savedActive = prefs.getString(KEY_ACTIVE_NOTE, "") ?: ""
+        val activeId = when {
+            savedActive.isNotBlank() && notes.any { it.id == savedActive } -> savedActive
+            notes.isNotEmpty() -> notes.first().id
+            else -> ""
+        }
         return KrnlSettings(
             themeId = prefs.getString(KEY_THEME_ID, null)?.let { KrnlThemeId.fromCliName(it) } ?: KrnlThemeId.TOKYO_NIGHT,
             pinnedKeys = decodePins(prefs.getString(KEY_PINNED_LIST, null)),
@@ -40,10 +53,19 @@ class SettingsRepository(context: Context) {
             lastMediaArtist = prefs.getString(KEY_LAST_MEDIA_ARTIST, "") ?: "",
             lastMediaPackage = prefs.getString(KEY_LAST_MEDIA_PKG, "") ?: "",
             lastMediaAtMs = prefs.getLong(KEY_LAST_MEDIA_AT, 0L),
-            scratchpad = prefs.getString(KEY_SCRATCHPAD, "") ?: "",
+            scratchpad = notes.firstOrNull { it.id == activeId }?.content ?: legacyScratch,
             resistedToday = if (sameDay) prefs.getInt(KEY_RESISTED_TODAY, 0) else 0,
             guardedOpenedToday = if (sameDay) prefs.getInt(KEY_GUARDED_OPENED_TODAY, 0) else 0,
-            statsDate = today
+            statsDate = today,
+            upiPackage = prefs.getString(KEY_UPI_PACKAGE, "") ?: "",
+            showUpiInHeader = prefs.getBoolean(KEY_SHOW_UPI_HEADER, true),
+            hideStatusBar = prefs.getBoolean(KEY_HIDE_STATUS_BAR, false),
+            syncHomeWallpaper = prefs.getBoolean(KEY_SYNC_WALLPAPER, true),
+            aiPackage = prefs.getString(KEY_AI_PACKAGE, "") ?: "",
+            iconPackId = normalizeIconPack(prefs.getString(KEY_ICON_PACK, null)),
+            tileTree = TileTree.decode(prefs.getString(KEY_TILE_TREE, null)),
+            notes = notes,
+            activeNoteId = activeId
         )
     }
 
@@ -121,7 +143,102 @@ class SettingsRepository(context: Context) {
     fun setAutoLaunchSingleMatch(enabled: Boolean) = edit { e, _ -> e.putBoolean(KEY_AUTO_LAUNCH_SINGLE, enabled) }
     fun setShowNetworkSpeed(enabled: Boolean) = edit { e, _ -> e.putBoolean(KEY_SHOW_NET_SPEED, enabled) }
     fun setGuardDelaySeconds(seconds: Int) = edit { e, _ -> e.putInt(KEY_GUARD_DELAY_SEC, seconds.coerceIn(3, 15)) }
-    fun updateScratchpad(text: String) = edit { e, _ -> e.putString(KEY_SCRATCHPAD, text.take(4000)) }
+    fun setUpiPackage(pkg: String) = edit { e, _ -> e.putString(KEY_UPI_PACKAGE, pkg.trim()) }
+    fun setShowUpiInHeader(enabled: Boolean) = edit { e, _ -> e.putBoolean(KEY_SHOW_UPI_HEADER, enabled) }
+    fun setHideStatusBar(hidden: Boolean) = edit { e, _ -> e.putBoolean(KEY_HIDE_STATUS_BAR, hidden) }
+    fun setSyncHomeWallpaper(enabled: Boolean) = edit { e, _ -> e.putBoolean(KEY_SYNC_WALLPAPER, enabled) }
+    fun getLastWallpaperArgb(): Int = prefs.getInt(KEY_LAST_WALLPAPER_ARGB, 0)
+    fun setLastWallpaperArgb(argb: Int) {
+        prefs.edit().putInt(KEY_LAST_WALLPAPER_ARGB, argb).apply()
+    }
+    fun setAiPackage(pkg: String) = edit { e, _ -> e.putString(KEY_AI_PACKAGE, pkg.trim()) }
+    fun setIconPackId(packId: String) = edit { e, _ -> e.putString(KEY_ICON_PACK, normalizeIconPack(packId)) }
+
+    private fun normalizeIconPack(raw: String?): String = when {
+        raw.isNullOrBlank() || raw == "vivid" || raw == "badge" -> IconPackRepository.ID_SYSTEM
+        else -> raw
+    }
+
+    fun splitTile(leafId: String, axis: SplitAxis): String? {
+        var createdId: String? = null
+        edit { e, c ->
+            val stamp = (System.nanoTime() and 0xFFFFFFL).toString(36)
+            val newLeafId = "l_$stamp"
+            val splitId = "s_$stamp"
+            val slot = TileTree.nextFreeSlot(c.tileTree, KrnlSettings.MAX_PINS)
+            val next = TileTree.split(c.tileTree, leafId, axis, TileNode.Leaf(newLeafId, TileModule.APP, slot), splitId)
+            if (next != c.tileTree) {
+                createdId = newLeafId
+                e.putString(KEY_TILE_TREE, TileTree.encode(next))
+            }
+        }
+        return createdId
+    }
+
+    fun closeTile(leafId: String) = edit { e, c ->
+        val next = TileTree.close(c.tileTree, leafId)
+        e.putString(KEY_TILE_TREE, TileTree.encode(next))
+    }
+
+    fun resizeTile(leafId: String, delta: Float) = edit { e, c ->
+        val next = TileTree.resize(c.tileTree, leafId, delta)
+        e.putString(KEY_TILE_TREE, TileTree.encode(next))
+    }
+
+    fun swapTiles(idA: String, idB: String) = edit { e, c ->
+        val next = TileTree.swap(c.tileTree, idA, idB)
+        e.putString(KEY_TILE_TREE, TileTree.encode(next))
+    }
+
+    fun setTileModule(leafId: String, module: TileModule) = edit { e, c ->
+        val slot = if (module == TileModule.APP) TileTree.nextFreeSlot(c.tileTree, KrnlSettings.MAX_PINS) else 0
+        val next = TileTree.setModule(c.tileTree, leafId, module, slot)
+        e.putString(KEY_TILE_TREE, TileTree.encode(next))
+    }
+
+    fun resetTileTree() = edit { e, _ ->
+        e.remove(KEY_TILE_TREE)
+    }
+
+    fun createNote(initialContent: String = ""): String {
+        val id = "n_${System.currentTimeMillis().toString(36)}"
+        edit { e, c ->
+            val next = NotesLogic.create(c.notes, id, System.currentTimeMillis(), initialContent)
+            e.putString(KEY_NOTES, NotesLogic.encode(next))
+            e.putString(KEY_ACTIVE_NOTE, id)
+        }
+        return id
+    }
+
+    fun selectNote(id: String) = edit { e, _ ->
+        e.putString(KEY_ACTIVE_NOTE, id)
+    }
+
+    fun updateActiveNote(content: String) = edit { e, c ->
+        val now = System.currentTimeMillis()
+        val id = c.activeNoteId.ifBlank { "n_${now.toString(36)}" }
+        val next = NotesLogic.update(c.notes, id, content, now)
+        e.putString(KEY_NOTES, NotesLogic.encode(next))
+        e.putString(KEY_ACTIVE_NOTE, id)
+        e.putString(KEY_SCRATCHPAD, content.take(4000))
+    }
+
+    fun toggleActiveNoteCheckbox(lineIndex: Int) = edit { e, c ->
+        val id = c.activeNoteId
+        val cur = c.notes.firstOrNull { it.id == id } ?: return@edit
+        val toggled = NotesLogic.toggleMarkdownCheckbox(cur.content, lineIndex)
+        val next = NotesLogic.update(c.notes, id, toggled, System.currentTimeMillis())
+        e.putString(KEY_NOTES, NotesLogic.encode(next))
+    }
+
+    fun deleteNote(id: String) = edit { e, c ->
+        val next = NotesLogic.delete(c.notes, id)
+        e.putString(KEY_NOTES, NotesLogic.encode(next))
+        val nextActive = if (c.activeNoteId == id) next.firstOrNull()?.id.orEmpty() else c.activeNoteId
+        e.putString(KEY_ACTIVE_NOTE, nextActive)
+    }
+
+    fun updateScratchpad(text: String) = updateActiveNote(text)
 
     fun recordMedia(title: String, artist: String, packageName: String, atMs: Long) = edit { e, _ ->
         e.putString(KEY_LAST_MEDIA_TITLE, title.take(200))
@@ -187,5 +304,15 @@ class SettingsRepository(context: Context) {
         const val KEY_RESISTED_TODAY = "resisted_today"
         const val KEY_GUARDED_OPENED_TODAY = "guarded_opened_today"
         const val KEY_STATS_DATE = "stats_date"
+        const val KEY_UPI_PACKAGE = "upi_package"
+        const val KEY_SHOW_UPI_HEADER = "show_upi_header"
+        const val KEY_HIDE_STATUS_BAR = "hide_status_bar"
+        const val KEY_SYNC_WALLPAPER = "sync_home_wallpaper"
+        const val KEY_LAST_WALLPAPER_ARGB = "last_wallpaper_argb"
+        const val KEY_AI_PACKAGE = "ai_package"
+        const val KEY_ICON_PACK = "icon_pack_v1"
+        const val KEY_TILE_TREE = "tile_tree_v1"
+        const val KEY_NOTES = "notes_v1"
+        const val KEY_ACTIVE_NOTE = "active_note_v1"
     }
 }

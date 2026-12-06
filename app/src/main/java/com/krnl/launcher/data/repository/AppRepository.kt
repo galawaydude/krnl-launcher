@@ -20,8 +20,12 @@ import com.krnl.launcher.data.model.AppEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -36,6 +40,9 @@ class AppRepository(private val context: Context) {
     private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
     val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
 
+    private val _removingPackages = MutableStateFlow<Set<String>>(emptySet())
+    val removingPackages: StateFlow<Set<String>> = _removingPackages.asStateFlow()
+
     @Volatile
     private var eagerKeys: Set<String> = emptySet()
 
@@ -44,8 +51,18 @@ class AppRepository(private val context: Context) {
 
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
-            invalidatePackage(packageName)
-            refresh()
+            if (!packageName.isNullOrBlank()) {
+                scope.launch {
+                    _removingPackages.value = _removingPackages.value + packageName
+                    delay(260L)
+                    invalidatePackage(packageName)
+                    refresh()
+                    delay(120L)
+                    _removingPackages.value = _removingPackages.value - packageName
+                }
+            } else {
+                refresh()
+            }
         }
         override fun onPackageAdded(packageName: String?, user: UserHandle?) {
             invalidatePackage(packageName)

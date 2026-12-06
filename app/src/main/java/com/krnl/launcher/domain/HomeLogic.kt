@@ -154,3 +154,18 @@ object BudgetMath {
 
     fun formatMinutes(m: Int): String = if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
 }
+
+object BreakStats {
+
+    fun longestBreakMs(mergedSessions: List<Pair<Long, Long>>, nowMs: Long): Long {
+        if (mergedSessions.isEmpty()) return 0L
+        var best = 0L
+        for (i in 1 until mergedSessions.size) {
+            val gap = mergedSessions[i].first - mergedSessions[i - 1].second
+            if (gap > best) best = gap
+        }
+        val tail = nowMs - mergedSessions.last().second
+        if (tail > best) best = tail
+        return best.coerceAtLeast(0L)
+    }
+}
