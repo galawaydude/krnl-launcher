@@ -1,6 +1,5 @@
 package com.krnl.launcher.domain
 
-import androidx.compose.runtime.Immutable
 
 enum class SplitAxis(val code: Char) {
     HORIZONTAL('H'),
@@ -24,18 +23,15 @@ enum class TileModule(val code: String, val label: String) {
     }
 }
 
-@Immutable
 sealed interface TileNode {
     val id: String
 
-    @Immutable
     data class Leaf(
         override val id: String,
         val module: TileModule,
         val slotIndex: Int = 0
     ) : TileNode
 
-    @Immutable
     data class Split(
         override val id: String,
         val axis: SplitAxis,

@@ -2,15 +2,11 @@ package com.krnl.launcher.data.repository
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.compose.runtime.Immutable
 import com.krnl.launcher.domain.StartLayout
 import com.krnl.launcher.domain.StartTile
 import com.krnl.launcher.domain.TileSize
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import com.krnl.launcher.util.StateHolder
 
-@Immutable
 data class StartPrefs(
     val tiles: List<StartTile> = emptyList(),
     val initialized: Boolean = false,
@@ -24,9 +20,7 @@ data class StartPrefs(
 class StartRepository(context: Context) {
 
     private val prefs: SharedPreferences = context.getSharedPreferences("krnl_start", Context.MODE_PRIVATE)
-
-    private val _state = MutableStateFlow(read())
-    val state: StateFlow<StartPrefs> = _state.asStateFlow()
+    val state = StateHolder(read())
 
     private fun read() = StartPrefs(
         tiles = StartLayout.decode(prefs.getString(K_TILES, null)),
@@ -41,14 +35,14 @@ class StartRepository(context: Context) {
     @Synchronized
     private fun write(block: SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(block).apply()
-        _state.value = read()
+        state.value = read()
     }
 
     @Synchronized
     fun updateTiles(transform: (List<StartTile>) -> List<StartTile>) {
-        val current = _state.value.tiles
+        val current = state.value.tiles
         val next = transform(current)
-        if (next == current && _state.value.initialized) return
+        if (next == current && state.value.initialized) return
         write {
             putString(K_TILES, StartLayout.encode(next))
             putBoolean(K_INIT, true)
@@ -56,8 +50,18 @@ class StartRepository(context: Context) {
     }
 
     fun seedIfNeeded(defaults: List<Pair<String, TileSize>>) {
-        if (_state.value.initialized) return
+        if (state.value.initialized) return
         updateTiles { defaults.distinctBy { it.first }.map { StartTile(it.first, it.second) } }
+    }
+
+    @Synchronized
+    fun migrateOnce(flag: String, transform: (List<StartTile>) -> List<StartTile>) {
+        if (!state.value.initialized || prefs.getBoolean("m_$flag", false)) return
+        val next = transform(state.value.tiles)
+        write {
+            putString(K_TILES, StartLayout.encode(next))
+            putBoolean("m_$flag", true)
+        }
     }
 
     fun setAccent(name: String) = write { putString(K_ACCENT, name) }

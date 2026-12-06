@@ -1,9 +1,5 @@
 package com.krnl.launcher.ui
 
-import android.app.Application
-import androidx.compose.runtime.Immutable
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.krnl.launcher.KrnlApplication
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.repository.StartPrefs
@@ -12,88 +8,179 @@ import com.krnl.launcher.domain.AppGroups
 import com.krnl.launcher.domain.StartLayout
 import com.krnl.launcher.domain.StartTile
 import com.krnl.launcher.domain.TileSize
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.krnl.launcher.domain.WidgetKind
+import com.krnl.launcher.util.StateHolder
+import java.util.concurrent.CopyOnWriteArrayList
 
-@Immutable
 data class StartUi(
     val prefs: StartPrefs = StartPrefs(),
-    val tiles: List<Pair<StartTile, AppEntry>> = emptyList(),
+    val tiles: List<Pair<StartTile, AppEntry?>> = emptyList(),
     val groups: List<Pair<String, List<AppEntry>>> = emptyList(),
     val pinned: Set<String> = emptySet(),
     val loaded: Boolean = false
 )
 
-class StartViewModel(app: Application) : AndroidViewModel(app) {
+class StartController(private val krnl: KrnlApplication) {
 
-    private val krnl = app as KrnlApplication
     private val apps = krnl.appRepository
     private val start = krnl.startRepository
     private val icons = krnl.tileIconCache
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
-    val messages: SharedFlow<String> = _messages
+    private val messageListeners = CopyOnWriteArrayList<(String) -> Unit>()
+    val ui = StateHolder(StartUi(prefs = start.state.value))
 
-    val ui: StateFlow<StartUi> = combine(apps.apps, start.state) { list, prefs ->
-        val byKey = list.associateBy { it.key }
-        StartUi(
-            prefs = prefs,
-            tiles = prefs.tiles.mapNotNull { t -> byKey[t.key]?.let { t to it } },
-            groups = AppGroups.group(list) { it.label },
-            pinned = prefs.tiles.mapTo(HashSet()) { it.key },
-            loaded = list.isNotEmpty()
-        )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, StartUi(prefs = start.state.value))
+    @Volatile
+    private var syncedRealApps = false
 
     init {
-        viewModelScope.launch {
-            apps.apps.collect { list ->
-                if (list.isEmpty()) return@collect
-                if (!start.state.value.initialized) {
-                    val slots = withContext(Dispatchers.IO) { apps.resolveDefaultSlots(list) }
-                    val taken = HashSet<String>()
-                    fun pick(spec: String): String? {
-                        val key = if (spec.startsWith("#")) {
-                            slots.getOrNull(spec.drop(1).toInt())
-                        } else {
-                            spec.split(',').firstNotNullOfOrNull { pkg -> list.firstOrNull { it.packageName == pkg && it.key !in taken }?.key }
-                        }
-                        return key?.takeIf { taken.add(it) }
-                    }
-                    val seeded = MOSAIC.mapNotNull { (spec, size) -> pick(spec)?.let { it to size } }
-                    val fill = slots.filterNotNull().filter { it !in taken }.map { it to TileSize.SMALL }
-                    start.seedIfNeeded(seeded + fill)
+        apps.apps.observe { list ->
+            recompute()
+            if (apps.hasFullList && list.isNotEmpty()) {
+                if (!syncedRealApps) {
+                    syncedRealApps = true
+                    onAppsLoaded(list)
                 } else {
-                    val installed = list.mapTo(HashSet()) { it.key }
-                    start.updateTiles { StartLayout.prune(it) { k -> k in installed } }
+                    pruneInstalled(list)
                 }
+            }
+        }
+        start.state.observe { recompute() }
+    }
+
+    private fun recompute() {
+        val list = apps.apps.value
+        val prefs = start.state.value
+        krnl.ioExecutor.execute {
+            val byKey = HashMap<String, AppEntry>(list.size * 2)
+            for (a in list) byKey[a.key] = a
+            val tiles = ArrayList<Pair<StartTile, AppEntry?>>(prefs.tiles.size)
+            val pinned = HashSet<String>(prefs.tiles.size * 2)
+            for (t in prefs.tiles) {
+                pinned.add(t.key)
+                if (WidgetKind.isWidget(t.key)) {
+                    tiles.add(t to null)
+                } else {
+                    byKey[t.key]?.let { tiles.add(t to it) }
+                }
+            }
+            val groups = AppGroups.group(list) { it.label }
+            ui.value = StartUi(
+                prefs = prefs,
+                tiles = tiles,
+                groups = groups,
+                pinned = pinned,
+                loaded = list.isNotEmpty()
+            )
+        }
+    }
+
+    private fun onAppsLoaded(list: List<AppEntry>) {
+        if (!start.state.value.initialized) {
+            krnl.ioExecutor.execute {
+                val slots = apps.resolveDefaultSlots(list)
+                val taken = HashSet<String>()
+                fun pick(spec: String): String? {
+                    if (WidgetKind.isWidget(spec)) return spec.takeIf { taken.add(it) }
+                    val key = if (spec.startsWith("#")) {
+                        slots.getOrNull(spec.drop(1).toInt())
+                    } else {
+                        spec.split(',').firstNotNullOfOrNull { pkg ->
+                            list.firstOrNull { it.packageName == pkg && it.key !in taken }?.key
+                        }
+                    }
+                    return key?.takeIf { taken.add(it) }
+                }
+                val seeded = MOSAIC.mapNotNull { (spec, size) -> pick(spec)?.let { it to size } }
+                val fill = slots.filterNotNull().filter { it !in taken }.map { it to TileSize.SMALL }
+                start.seedIfNeeded(seeded + fill)
+            }
+        } else {
+            pruneInstalled(list)
+            start.migrateOnce("widgets_v1") { tiles ->
+                val add = listOf(
+                    StartTile(WidgetKind.WELLBEING.key, TileSize.MEDIUM),
+                    StartTile(WidgetKind.NOTES.key, TileSize.MEDIUM)
+                ).filter { w -> tiles.none { it.key == w.key } }
+                val at = minOf(5, tiles.size)
+                tiles.take(at) + add + tiles.drop(at)
             }
         }
     }
 
-    fun peekIcon(app: AppEntry): TileIcon? = icons.peek(app)
+    private fun pruneInstalled(list: List<AppEntry>) {
+        if (!start.state.value.initialized) return
+        val installed = list.mapTo(HashSet()) { it.key }
+        start.updateTiles { StartLayout.prune(it) { k -> k in installed || WidgetKind.of(k) != null } }
+    }
 
-    suspend fun icon(app: AppEntry): TileIcon? = withContext(Dispatchers.IO) { icons.load(app) }
+    fun observeMessages(listener: (String) -> Unit): () -> Unit {
+        messageListeners.add(listener)
+        return { messageListeners.remove(listener) }
+    }
+
+    private fun emitMessage(msg: String) {
+        for (l in messageListeners) l(msg)
+    }
+
+    fun peekIcon(app: AppEntry): TileIcon? = icons.peek(app)
+    fun loadIconAsync(app: AppEntry, onLoaded: (TileIcon?) -> Unit) = icons.loadAsync(app, onLoaded)
 
     fun launch(app: AppEntry) {
-        if (!apps.launch(app)) _messages.tryEmit("can't open ${app.label.lowercase()}")
+        if (!apps.launch(app)) emitMessage("can't open ${app.label.lowercase()}")
     }
 
     fun pin(app: AppEntry) {
         if (app.key in ui.value.pinned) return
         if (start.state.value.tiles.size >= StartLayout.MAX_TILES) {
-            _messages.tryEmit("start is full")
+            emitMessage("start is full")
             return
         }
         start.updateTiles { StartLayout.pin(it, app.key) }
     }
+
+    val notes get() = krnl.notesRepository.notes
+    val widgetData get() = krnl.widgetRepository.data
+
+    fun refreshWidgets() {
+        val kinds = ui.value.tiles.mapNotNullTo(HashSet()) { WidgetKind.of(it.first.key) }
+        if (kinds.isNotEmpty()) krnl.widgetRepository.refresh(kinds)
+    }
+
+    fun toggleWidget(kind: WidgetKind): Boolean {
+        if (kind.key in ui.value.pinned) {
+            unpin(kind.key)
+            return false
+        }
+        if (start.state.value.tiles.size >= StartLayout.MAX_TILES) {
+            emitMessage("start is full")
+            return false
+        }
+        start.updateTiles { StartLayout.pin(it, kind.key, kind.size) }
+        return true
+    }
+
+    fun widgetTap(kind: WidgetKind) {
+        val w = krnl.widgetRepository
+        when (kind) {
+            WidgetKind.WELLBEING -> w.openWellbeing()
+            WidgetKind.MUSIC -> w.openMusicApp()
+            WidgetKind.TORCH -> w.toggleTorch()
+            WidgetKind.ALARM -> w.openAlarms()
+            WidgetKind.NOTES -> Unit
+        }
+    }
+
+    fun musicPrev() = krnl.widgetRepository.prevMusic()
+    fun musicToggle() = krnl.widgetRepository.tapMusic()
+    fun musicNext() = krnl.widgetRepository.nextMusic()
+    fun musicOpenApp(): Boolean = krnl.widgetRepository.openMusicApp()
+
+    fun newNote(): String = krnl.notesRepository.create()
+    fun saveNote(id: String, content: String) = krnl.notesRepository.update(id, content)
+    fun deleteNote(id: String) = krnl.notesRepository.delete(id)
+    fun closeNote(id: String) = krnl.notesRepository.dropIfBlank(id)
+
+    fun appFor(key: String): AppEntry? = ui.value.tiles.firstOrNull { it.first.key == key }?.second
 
     fun unpin(key: String) = start.updateTiles { StartLayout.unpin(it, key) }
     fun resize(key: String) = start.updateTiles { StartLayout.resize(it, key) }
@@ -120,6 +207,7 @@ class StartViewModel(app: Application) : AndroidViewModel(app) {
         val MOSAIC: List<Pair<String, TileSize>> = listOf(
             "#0" to S, "#1" to S, "com.whatsapp,org.thoughtcrime.securesms" to S, "com.google.android.gm" to S,
             "#2" to M,
+            "w:wellbeing" to M, "w:notes" to M,
             "com.spotify.music,com.google.android.apps.youtube.music" to M,
             "#5" to M,
             "com.google.android.youtube" to S, "org.telegram.messenger,com.instagram.android" to S, "#7" to S, "#10" to S,

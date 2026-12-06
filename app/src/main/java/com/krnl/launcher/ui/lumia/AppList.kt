@@ -1,390 +1,1047 @@
 package com.krnl.launcher.ui.lumia
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Camera
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.Editable
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.util.LruCache
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.OverScroller
+import android.widget.TextView
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.repository.TileIcon
 import com.krnl.launcher.domain.AppGroups
 import com.krnl.launcher.domain.FuzzyMatcher
-import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private sealed interface ListRow {
-    val id: String
-    data class Header(val letter: String) : ListRow { override val id = "h:$letter" }
-    data class App(val app: AppEntry) : ListRow { override val id = "a:${app.key}" }
+    data class Header(val letter: String) : ListRow
+    data class App(val app: AppEntry) : ListRow
+    data object SettingsRow : ListRow
 }
 
-@Composable
-fun AppListScreen(
-    groups: List<Pair<String, List<AppEntry>>>,
-    pinned: Set<String>,
-    topInset: Dp,
-    bottomInset: Dp,
-    iconFor: suspend (AppEntry) -> TileIcon?,
-    peekIcon: (AppEntry) -> TileIcon?,
-    onLaunch: (AppEntry) -> Unit,
-    onPin: (AppEntry) -> Unit,
-    onUnpin: (AppEntry) -> Unit,
-    onUninstall: (AppEntry) -> Unit,
-    onInfo: (AppEntry) -> Unit,
-    onOpenSettings: () -> Unit,
-    resetKey: Int,
-    searchNow: Boolean = false,
-    onSearchOpened: () -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    val metro = LocalMetro.current
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    var jump by remember { mutableStateOf(false) }
-    var searching by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var menuFor by remember { mutableStateOf<AppEntry?>(null) }
-    androidx.activity.compose.BackHandler(enabled = menuFor != null || jump || searching) {
-        when {
-            menuFor != null -> menuFor = null
-            jump -> jump = false
-            else -> {
-                searching = false
-                query = ""
-            }
-        }
-    }
+class AppListView(
+    context: Context,
+    private val fonts: MetroFonts,
+    private val peekIcon: (AppEntry) -> TileIcon?,
+    private val loadIconAsync: (AppEntry, (TileIcon?) -> Unit) -> Unit
+) : FrameLayout(context) {
 
-    LaunchedEffect(resetKey) {
-        jump = false
-        searching = false
-        query = ""
-        menuFor = null
-        listState.scrollToItem(0)
-    }
-    LaunchedEffect(searchNow) {
-        if (searchNow) {
-            searching = true
-            onSearchOpened()
-        }
-    }
+    var onLaunch: ((AppEntry) -> Unit)? = null
+    var onPin: ((AppEntry) -> Unit)? = null
+    var onUnpin: ((AppEntry) -> Unit)? = null
+    var onUninstall: ((AppEntry) -> Unit)? = null
+    var onInfo: ((AppEntry) -> Unit)? = null
+    var onOpenSettings: (() -> Unit)? = null
 
-    val rows = remember(groups, query) {
-        if (query.isBlank()) {
-            buildList<ListRow> {
-                groups.forEach { (letter, apps) ->
-                    add(ListRow.Header(letter))
-                    apps.forEach { add(ListRow.App(it)) }
-                }
-            }
-        } else {
-            val all = groups.flatMap { it.second }
-            all.map { a -> a to FuzzyMatcher.score(query, a.label) }
-                .filter { it.second > 0 }
-                .sortedByDescending { it.second }
-                .map { ListRow.App(it.first) }
-        }
-    }
-    val headerIndex = remember(rows) {
-        rows.withIndex().filter { it.value is ListRow.Header }.associate { (it.value as ListRow.Header).letter to it.index }
-    }
+    private var metro: Metro = metroFor("cobalt", false)
+    private var groups: List<Pair<String, List<AppEntry>>> = emptyList()
+    private var pinned: Set<String> = emptySet()
+    private var topInsetPx: Int = 0
+    private var bottomInsetPx: Int = 0
+    private var query: String = ""
+    private var searching: Boolean = false
+    private var menuFor: AppEntry? = null
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val tile = (maxWidth * 0.128f).coerceIn(44.dp, 64.dp)
-        val side = maxWidth * 0.05f
-        Column(Modifier.fillMaxSize()) {
-            Spacer(Modifier.height(topInset + side * 0.6f))
-            Row(Modifier.padding(horizontal = side), verticalAlignment = Alignment.CenterVertically) {
-                if (searching) {
-                    SearchBox(query, { query = it }, onDone = {
-                        (rows.firstOrNull() as? ListRow.App)?.let { onLaunch(it.app) }
-                    }, onClose = {
-                        searching = false
-                        query = ""
-                    })
+    private val mainColumn: LinearLayout
+    private val topBarHolder: FrameLayout
+    private val listCanvas: AppListCanvas
+    private var searchButton: RoundGlyphView? = null
+    private var searchRow: LinearLayout? = null
+    private var searchInput: EditText? = null
+    private var jumpOverlay: JumpListView? = null
+    private var menuOverlay: FrameLayout? = null
+
+    init {
+        mainColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        topBarHolder = FrameLayout(context).apply { setBackgroundColor(metro.bg) }
+        listCanvas = AppListCanvas(context, fonts, peekIcon, loadIconAsync).apply {
+            onTapHeader = { openJumpList() }
+            onTapApp = { app ->
+                if (menuFor != null) {
+                    closeContextMenu()
                 } else {
-                    RoundGlyph(
-                        Glyph.SEARCH, metro.fg, metro.bg, tile * 0.78f,
-                        Modifier.tilt().pointerInput(Unit) { detectTapGestures { searching = true } }
-                    )
+                    onLaunch?.invoke(app)
                 }
             }
-            Spacer(Modifier.height(side * 0.6f))
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(start = side, end = side, bottom = bottomInset + side * 2),
-                modifier = Modifier.weight(1f)
-            ) {
-                items(rows, key = { it.id }, contentType = { if (it is ListRow.Header) 0 else 1 }) { row ->
-                    when (row) {
-                        is ListRow.Header -> LetterTile(
-                            row.letter, tile, metro.accent, filled = false,
-                            modifier = Modifier
-                                .padding(top = tile * 0.22f, bottom = tile * 0.14f)
-                                .tilt()
-                                .pointerInput(Unit) { detectTapGestures { jump = true } }
-                        )
-                        is ListRow.App -> AppRow(
-                            app = row.app,
-                            tile = tile,
-                            dimmed = menuFor != null && menuFor?.key != row.app.key,
-                            iconFor = iconFor,
-                            peekIcon = peekIcon,
-                            onTap = { if (menuFor != null) menuFor = null else onLaunch(row.app) },
-                            onLongPress = { menuFor = row.app }
-                        )
-                    }
+            onLongPressApp = { app -> openContextMenu(app) }
+            onTapSettings = { onOpenSettings?.invoke() }
+        }
+        mainColumn.addView(topBarHolder, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        mainColumn.addView(listCanvas, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(mainColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        rebuildTopBar()
+    }
+
+    fun hasOverlay(): Boolean = menuFor != null || jumpOverlay != null || searching
+
+    fun handleBack(): Boolean {
+        return when {
+            menuFor != null -> {
+                closeContextMenu()
+                true
+            }
+            jumpOverlay != null -> {
+                closeJumpList()
+                true
+            }
+            searching -> {
+                setSearching(false)
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun reset() {
+        closeContextMenu()
+        closeJumpListImmediate()
+        if (searching) setSearching(false) else if (query.isNotEmpty()) {
+            query = ""
+            rebuildRows()
+        }
+        listCanvas.scrollToTop()
+    }
+
+    fun openSearch() {
+        setSearching(true)
+    }
+
+    fun setInsets(top: Int, bottom: Int) {
+        if (topInsetPx == top && bottomInsetPx == bottom) return
+        topInsetPx = top
+        bottomInsetPx = bottom
+        applyTopPadding()
+        listCanvas.setBottomInset(bottom)
+    }
+
+    fun setTheme(m: Metro) {
+        if (metro == m) return
+        metro = m
+        topBarHolder.setBackgroundColor(m.bg)
+        listCanvas.setTheme(m)
+        rebuildTopBar()
+        jumpOverlay?.setTheme(m)
+    }
+
+    fun setData(nextGroups: List<Pair<String, List<AppEntry>>>, nextPinned: Set<String>) {
+        groups = nextGroups
+        pinned = nextPinned
+        rebuildRows()
+    }
+
+    fun trimRenderCache() {
+        listCanvas.trimRenderCache()
+    }
+
+    fun prewarmTopRows() {
+        listCanvas.prewarmTopRows()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && w != oldw) {
+            post {
+                applyTopPadding()
+                rebuildTopBar()
+            }
+        }
+    }
+
+    private fun sidePx(): Int {
+        val w = if (width > 0) width else resources.displayMetrics.widthPixels
+        return (w * 0.05f).toInt()
+    }
+
+    private fun tilePx(): Int {
+        val w = if (width > 0) width else resources.displayMetrics.widthPixels
+        val min = fonts.dp(44f)
+        val max = fonts.dp(64f)
+        return (w * 0.128f).coerceIn(min, max).toInt()
+    }
+
+    private fun applyTopPadding() {
+        val side = sidePx()
+        topBarHolder.setPadding(side, topInsetPx + (side * 0.6f).toInt(), side, (side * 0.6f).toInt())
+    }
+
+    private fun rebuildTopBar() {
+        topBarHolder.removeAllViews()
+        applyTopPadding()
+        if (!searching) {
+            searchRow = null
+            searchInput = null
+            val sz = (tilePx() * 0.78f).toInt()
+            val btn = RoundGlyphView(context, Glyph.SEARCH, metro.fg, metro.bg).apply {
+                isClickable = true
+                attachTilt()
+                setOnClickListener { setSearching(true) }
+            }
+            searchButton = btn
+            topBarHolder.addView(btn, LayoutParams(sz, sz, Gravity.START or Gravity.CENTER_VERTICAL))
+        } else {
+            searchButton = null
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val box = FrameLayout(context).apply {
+                background = GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    setStroke(fonts.dpi(2f), metro.accent)
                 }
-                if (query.isBlank()) {
-                    item(key = "krnl-settings") {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = tile * 0.5f)
-                                .tilt()
-                                .pointerInput(Unit) { detectTapGestures { onOpenSettings() } },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(tile).background(metro.accent), contentAlignment = Alignment.Center) {
-                                GlyphIcon(Glyph.SETTINGS, Color.White, tile * 0.6f)
-                            }
-                            Spacer(Modifier.width(tile * 0.24f))
-                            BasicText("start+theme", style = MetroType.AppName.copy(color = metro.fg))
+                setPadding(fonts.dpi(10f), fonts.dpi(8f), fonts.dpi(10f), fonts.dpi(8f))
+            }
+            val et = EditText(context).apply {
+                background = null
+                setTextColor(Color.BLACK)
+                typeface = fonts.semilight
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                setSingleLine(true)
+                imeOptions = EditorInfo.IME_ACTION_GO
+                setPadding(0, 0, 0, 0)
+                setText(query)
+                setSelection(query.length)
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: Editable?) {
+                        val next = s?.toString().orEmpty()
+                        if (next != query) {
+                            query = next
+                            rebuildRows()
                         }
                     }
+                })
+                setOnEditorActionListener { _, actionId, ev ->
+                    if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEARCH || (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER)) {
+                        listCanvas.firstApp()?.let { onLaunch?.invoke(it) }
+                        true
+                    } else {
+                        false
+                    }
                 }
             }
-        }
+            box.addView(et, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            row.addView(box, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
-        AnimatedVisibility(
-            visible = jump,
-            enter = fadeIn(tween(120)) + scaleIn(tween(260, easing = MetroEase), initialScale = 1.15f),
-            exit = fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 1.1f)
-        ) {
-            JumpList(
-                available = headerIndex.keys,
-                topInset = topInset,
-                onPick = { letter ->
-                    jump = false
-                    headerIndex[letter]?.let { scope.launch { listState.scrollToItem(it) } }
-                },
-                onDismiss = { jump = false }
-            )
-        }
+            val backSz = fonts.dpi(36f)
+            val back = RoundGlyphView(context, Glyph.BACK, metro.fg, metro.bg).apply {
+                isClickable = true
+                setOnClickListener { setSearching(false) }
+            }
+            val backLp = LinearLayout.LayoutParams(backSz, backSz).apply { marginStart = fonts.dpi(10f) }
+            row.addView(back, backLp)
 
-        val menuApp = menuFor
-        if (menuApp != null) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) { detectTapGestures { menuFor = null } }
-            )
-            ContextMenu(
-                items = buildList {
-                    if (menuApp.key in pinned) add("unpin from start" to { onUnpin(menuApp) }) else add("pin to start" to { onPin(menuApp) })
-                    add("app info" to { onInfo(menuApp) })
-                    add("uninstall" to { onUninstall(menuApp) })
-                },
-                onDismiss = { menuFor = null },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset)
-            )
-        }
-    }
-}
-
-@Composable
-private fun AppRow(
-    app: AppEntry,
-    tile: Dp,
-    dimmed: Boolean,
-    iconFor: suspend (AppEntry) -> TileIcon?,
-    peekIcon: (AppEntry) -> TileIcon?,
-    onTap: () -> Unit,
-    onLongPress: () -> Unit
-) {
-    val metro = LocalMetro.current
-    val icon by produceState(peekIcon(app), app.key) { value = peekIcon(app) ?: iconFor(app) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = tile * 0.08f)
-            .tilt()
-            .pointerInput(app.key) { detectTapGestures(onTap = { onTap() }, onLongPress = { onLongPress() }) },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(tile).background(metro.tileFor(icon)), contentAlignment = Alignment.Center) {
-            icon?.let {
-                Image(it.image, null, contentScale = ContentScale.Fit, modifier = Modifier.size(if (it.glyph) tile * 0.72f else tile * 0.62f))
+            searchRow = row
+            searchInput = et
+            topBarHolder.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            et.post {
+                et.requestFocus()
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
             }
         }
-        Spacer(Modifier.width(tile * 0.24f))
-        BasicText(
-            text = app.label,
-            style = MetroType.AppName.copy(color = if (dimmed) metro.disabled else metro.fg),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    }
+
+    private fun setSearching(on: Boolean) {
+        if (searching == on) return
+        if (!on) {
+            hideKeyboard()
+            query = ""
+        }
+        searching = on
+        rebuildTopBar()
+        rebuildRows()
+    }
+
+    private fun hideKeyboard() {
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        val target = searchInput ?: this
+        imm?.hideSoftInputFromWindow(target.windowToken, 0)
+    }
+
+    private fun rebuildRows() {
+        val rows = ArrayList<ListRow>(128)
+        if (query.isBlank()) {
+            for ((letter, apps) in groups) {
+                rows.add(ListRow.Header(letter))
+                for (a in apps) rows.add(ListRow.App(a))
+            }
+            rows.add(ListRow.SettingsRow)
+        } else {
+            val scored = ArrayList<Pair<AppEntry, Int>>(64)
+            for ((_, apps) in groups) {
+                for (a in apps) {
+                    val s = FuzzyMatcher.score(query, a.label)
+                    if (s > 0) scored.add(a to s)
+                }
+            }
+            scored.sortByDescending { it.second }
+            for (p in scored) rows.add(ListRow.App(p.first))
+        }
+        listCanvas.setRows(rows)
+    }
+
+    private fun openJumpList() {
+        if (jumpOverlay != null) return
+        hideKeyboard()
+        val available = listCanvas.availableHeaders()
+        val view = JumpListView(
+            context, fonts, metro, available, topInsetPx,
+            onPick = { letter ->
+                closeJumpList()
+                listCanvas.scrollToHeader(letter)
+            },
+            onDismiss = { closeJumpList() }
+        ).apply {
+            alpha = 0f
+            scaleX = 1.15f
+            scaleY = 1.15f
+        }
+        jumpOverlay = view
+        addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260L).setInterpolator(MetroEase).start()
+    }
+
+    private fun closeJumpList() {
+        val view = jumpOverlay ?: return
+        jumpOverlay = null
+        view.animate()
+            .alpha(0f)
+            .scaleX(1.1f)
+            .scaleY(1.1f)
+            .setDuration(140L)
+            .withEndAction { removeView(view) }
+            .start()
+    }
+
+    private fun closeJumpListImmediate() {
+        val view = jumpOverlay ?: return
+        jumpOverlay = null
+        view.animate().cancel()
+        removeView(view)
+    }
+
+    private fun openContextMenu(app: AppEntry) {
+        closeContextMenu()
+        menuFor = app
+        listCanvas.setDimmedExcept(app.key)
+        val items = buildList<Pair<String, () -> Unit>> {
+            if (app.key in pinned) add("unpin from start" to { onUnpin?.invoke(app); Unit }) else add("pin to start" to { onPin?.invoke(app); Unit })
+            add("app info" to { onInfo?.invoke(app); Unit })
+            add("uninstall" to { onUninstall?.invoke(app); Unit })
+        }
+        val wrap = FrameLayout(context).apply {
+            isClickable = true
+            setOnClickListener { closeContextMenu() }
+        }
+        val sheet = ContextMenuView(context, fonts, metro, items) { closeContextMenu() }
+        val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            bottomMargin = bottomInsetPx
+        }
+        wrap.addView(sheet, lp)
+        menuOverlay = wrap
+        addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun closeContextMenu() {
+        menuFor = null
+        listCanvas.setDimmedExcept(null)
+        menuOverlay?.let { removeView(it) }
+        menuOverlay = null
     }
 }
 
-@Composable
-fun LetterTile(letter: String, size: Dp, accent: Color, filled: Boolean, enabled: Boolean = true, modifier: Modifier = Modifier) {
-    val metro = LocalMetro.current
+private class AppListCanvas(
+    context: Context,
+    private val fonts: MetroFonts,
+    private val peekIcon: (AppEntry) -> TileIcon?,
+    private val loadIconAsync: (AppEntry, (TileIcon?) -> Unit) -> Unit
+) : View(context) {
+
+    var onTapHeader: (() -> Unit)? = null
+    var onTapApp: ((AppEntry) -> Unit)? = null
+    var onLongPressApp: ((AppEntry) -> Unit)? = null
+    var onTapSettings: (() -> Unit)? = null
+
+    private var metro: Metro = metroFor("cobalt", false)
+    private var rows: List<ListRow> = emptyList()
+    private var rowTops = FloatArray(0)
+    private var rowHeights = FloatArray(0)
+    private var cachedLabels = emptyArray<CharSequence?>()
+    private var headerIndex = HashMap<String, Int>()
+    private var dimmedExceptKey: String? = null
+    private var bottomInsetPx: Int = 0
+    private var contentHeight: Float = 0f
+    private var scrollOffset: Float = 0f
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bgPaint = Paint()
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val fastBlitPaint = Paint()
+    private val path = Path()
+    private val dstRect = RectF()
+    private val clipBoundsRect = Rect()
+    private val sqCanvas = Canvas()
+    private val squareCache = object : LruCache<String, Bitmap>(3 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+        override fun entryRemoved(evicted: Boolean, key: String, oldValue: Bitmap, newValue: Bitmap?) {
+            if (oldValue !== newValue && !oldValue.isRecycled) oldValue.recycle()
+        }
+    }
+
+    fun trimRenderCache() {
+        squareCache.evictAll()
+    }
+
+    private fun getOrBakeLetterSquare(letter: String, tileI: Int): Bitmap {
+        val key = "h:$letter:$tileI:${metro.bg}:${metro.accent}"
+        var baked = squareCache.get(key)
+        if (baked == null || baked.isRecycled) {
+            baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
+            sqCanvas.setBitmap(baked)
+            sqCanvas.drawColor(metro.bg)
+            drawLetterTile(sqCanvas, letter, 0f, 0f, tileI.toFloat(), metro, filled = false, enabled = true, fonts, paint, textPaint, path)
+            sqCanvas.setBitmap(null)
+            squareCache.put(key, baked)
+        }
+        return baked
+    }
+
+    fun prewarmTopRows() {
+        if (rows.isEmpty()) return
+        val tileI = tilePx().roundToInt().coerceAtLeast(1)
+        var count = 0
+        for (r in rows) {
+            when (r) {
+                is ListRow.Header -> getOrBakeLetterSquare(r.letter, tileI)
+                is ListRow.App -> {
+                    val app = r.app
+                    val icon = peekIcon(app)
+                    if (icon == null) {
+                        loadIconAsync(app) { prewarmTopRows() }
+                    } else {
+                        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}"
+                        if (squareCache.get(cacheKey) == null) {
+                            val baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
+                            sqCanvas.setBitmap(baked)
+                            sqCanvas.drawColor(metro.tileFor(icon))
+                            val sz = if (icon.glyph) tileI * 0.72f else tileI * 0.62f
+                            val o = (tileI - sz) / 2f
+                            dstRect.set(o, o, o + sz, o + sz)
+                            sqCanvas.drawBitmap(icon.bitmap, null, dstRect, bmpPaint)
+                            sqCanvas.setBitmap(null)
+                            squareCache.put(cacheKey, baked)
+                        }
+                    }
+                    if (++count >= 14) break
+                }
+                is ListRow.SettingsRow -> Unit
+            }
+        }
+    }
+    private val camera = Camera()
+    private val matrix3d = Matrix()
+
+    private val scroller = OverScroller(context)
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val longPressMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private var velocityTracker: VelocityTracker? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var downY = 0f
+    private var lastY = 0f
+    private var downRow = -1
+    private var scrolling = false
+    private var longPressed = false
+    private var tiltRow = -1
+    private val tilt = TiltAnim()
+
+    private val longPressRunnable = Runnable {
+        if (scrolling || downRow !in rows.indices) return@Runnable
+        val row = rows[downRow]
+        if (row is ListRow.App) {
+            longPressed = true
+            tilt.release()
+            onLongPressApp?.invoke(row.app)
+            invalidate()
+        }
+    }
+
+    fun setTheme(m: Metro) {
+        metro = m
+        squareCache.evictAll()
+        invalidate()
+    }
+
+    fun setBottomInset(bottom: Int) {
+        bottomInsetPx = bottom
+        layoutRows()
+        invalidate()
+    }
+
+    fun setDimmedExcept(key: String?) {
+        dimmedExceptKey = key
+        invalidate()
+    }
+
+    fun setRows(next: List<ListRow>) {
+        rows = next
+        headerIndex.clear()
+        for (i in next.indices) {
+            val r = next[i]
+            if (r is ListRow.Header) headerIndex[r.letter] = i
+        }
+        layoutRows()
+        scrollOffset = scrollOffset.coerceIn(0f, maxScrollY())
+        invalidate()
+    }
+
+    fun availableHeaders(): Set<String> = headerIndex.keys
+
+    fun firstApp(): AppEntry? = (rows.firstOrNull { it is ListRow.App } as? ListRow.App)?.app
+
+    fun scrollToTop() {
+        scroller.abortAnimation()
+        scrollOffset = 0f
+        invalidate()
+    }
+
+    fun scrollToHeader(letter: String) {
+        val idx = headerIndex[letter] ?: return
+        if (idx !in rowTops.indices) return
+        scroller.abortAnimation()
+        scrollOffset = rowTops[idx].coerceIn(0f, maxScrollY())
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0) {
+            layoutRows()
+            invalidate()
+        }
+    }
+
+    private fun sidePx(): Float = (if (width > 0) width else resources.displayMetrics.widthPixels) * 0.05f
+    private fun tilePx(): Float {
+        val w = if (width > 0) width.toFloat() else resources.displayMetrics.widthPixels.toFloat()
+        return (w * 0.128f).coerceIn(fonts.dp(44f), fonts.dp(64f))
+    }
+
+    private fun layoutRows() {
+        val n = rows.size
+        if (rowTops.size < n) {
+            rowTops = FloatArray(n)
+            rowHeights = FloatArray(n)
+        }
+        val tile = tilePx()
+        val side = sidePx()
+        cachedLabels = arrayOfNulls(n)
+        var y = 0f
+        for (i in 0 until n) {
+            rowTops[i] = y
+            val h = when (rows[i]) {
+                is ListRow.Header -> tile * 0.22f + tile + tile * 0.14f
+                is ListRow.App -> tile * 0.08f + tile + tile * 0.08f
+                is ListRow.SettingsRow -> tile * 0.5f + tile
+            }
+            rowHeights[i] = h
+            y += h
+        }
+        contentHeight = y + bottomInsetPx + side * 2f
+    }
+
+    override fun isOpaque(): Boolean = true
+
+    private fun maxScrollY(): Float = (contentHeight - height).coerceAtLeast(0f)
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            scrollOffset = scroller.currY.toFloat().coerceIn(0f, maxScrollY())
+            postInvalidateOnAnimation()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (width <= 0 || height <= 0) return
+        canvas.getClipBounds(clipBoundsRect)
+        bgPaint.color = metro.bg
+        if (rows.isEmpty()) {
+            canvas.drawRect(clipBoundsRect, bgPaint)
+            return
+        }
+        val nowMs = SystemClock.uptimeMillis()
+        var animating = tilt.step(nowMs)
+        if (!scroller.isFinished) animating = true
+
+        val side = sidePx()
+        val tile = tilePx()
+        val sqLeft = side.roundToInt().toFloat()
+        val sqRight = sqLeft + tile.roundToInt().toFloat()
+        val cLeft = clipBoundsRect.left.toFloat()
+        val cRight = clipBoundsRect.right.toFloat()
+        val cTop = clipBoundsRect.top.toFloat()
+        val cBot = clipBoundsRect.bottom.toFloat()
+
+        if (tilt.isIdentity) {
+            if (cLeft < sqLeft) canvas.drawRect(cLeft, cTop, sqLeft.coerceAtMost(cRight), cBot, bgPaint)
+            if (cRight > sqRight) canvas.drawRect(sqRight.coerceAtLeast(cLeft), cTop, cRight, cBot, bgPaint)
+        } else {
+            canvas.drawRect(clipBoundsRect, bgPaint)
+        }
+
+        val viewTop = scrollOffset + clipBoundsRect.top
+        val viewBottom = scrollOffset + clipBoundsRect.bottom
+        val startIdx = findFirstVisible(viewTop)
+        val n = rows.size
+        var lastSqBottom = cTop
+
+        for (i in startIdx until n) {
+            val top = rowTops[i]
+            if (top > viewBottom) break
+            val h = rowHeights[i]
+            val sy = top - scrollOffset
+            val applyTilt = i == tiltRow && !tilt.isIdentity
+
+            if (applyTilt) {
+                canvas.save()
+                canvas.concat3D(
+                    camera, matrix3d,
+                    width / 2f, sy + h / 2f,
+                    rotX = tilt.rx.value,
+                    rotY = tilt.ry.value,
+                    scale = tilt.sc.value,
+                    cameraZ = -9f * fonts.density
+                )
+            }
+
+            when (val r = rows[i]) {
+                is ListRow.Header -> {
+                    val boxTop = (sy + tile * 0.22f).roundToInt().toFloat()
+                    val tileI = tile.roundToInt().coerceAtLeast(1)
+                    if (tilt.isIdentity && cRight > sqLeft && cLeft < sqRight) {
+                        if (boxTop > lastSqBottom) {
+                            canvas.drawRect(sqLeft.coerceAtLeast(cLeft), lastSqBottom.coerceAtLeast(cTop), sqRight.coerceAtMost(cRight), boxTop.coerceAtMost(cBot), bgPaint)
+                        }
+                        lastSqBottom = boxTop + tileI
+                    }
+                    val baked = getOrBakeLetterSquare(r.letter, tileI)
+                    canvas.drawBitmap(baked, sqLeft, boxTop, fastBlitPaint)
+                }
+                is ListRow.App -> {
+                    val app = r.app
+                    val boxTop = (sy + tile * 0.08f).roundToInt().toFloat()
+                    val tileI = tile.roundToInt().coerceAtLeast(1)
+                    if (tilt.isIdentity && cRight > sqLeft && cLeft < sqRight) {
+                        if (boxTop > lastSqBottom) {
+                            canvas.drawRect(sqLeft.coerceAtLeast(cLeft), lastSqBottom.coerceAtLeast(cTop), sqRight.coerceAtMost(cRight), boxTop.coerceAtMost(cBot), bgPaint)
+                        }
+                        lastSqBottom = boxTop + tileI
+                    }
+                    val icon = peekIcon(app)
+                    if (icon == null) {
+                        loadIconAsync(app) { invalidate() }
+                    }
+                    if (icon != null) {
+                        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}"
+                        var baked = squareCache.get(cacheKey)
+                        if (baked == null || baked.isRecycled) {
+                            baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
+                            sqCanvas.setBitmap(baked)
+                            sqCanvas.drawColor(metro.tileFor(icon))
+                            val sz = if (icon.glyph) tileI * 0.72f else tileI * 0.62f
+                            val o = (tileI - sz) / 2f
+                            dstRect.set(o, o, o + sz, o + sz)
+                            sqCanvas.drawBitmap(icon.bitmap, null, dstRect, bmpPaint)
+                            sqCanvas.setBitmap(null)
+                            squareCache.put(cacheKey, baked)
+                        }
+                        canvas.drawBitmap(baked, side.roundToInt().toFloat(), boxTop, fastBlitPaint)
+                    } else {
+                        paint.reset()
+                        paint.style = Paint.Style.FILL
+                        paint.color = metro.tileFor(null)
+                        canvas.drawRect(side, boxTop, side + tile, boxTop + tile, paint)
+                    }
+
+                    val dimmed = dimmedExceptKey != null && dimmedExceptKey != app.key
+                    textPaint.typeface = fonts.semilight
+                    textPaint.textSize = fonts.sp(21f)
+                    textPaint.letterSpacing = 0f
+                    textPaint.color = if (dimmed) metro.disabled else metro.fg
+                    val fm = textPaint.fontMetrics
+                    val textX = side + tile + tile * 0.24f
+                    val baseY = boxTop + tile / 2f - (fm.ascent + fm.descent) / 2f
+                    val clipped = if (i < cachedLabels.size) {
+                        cachedLabels[i] ?: TextUtils.ellipsize(app.label, textPaint, (width - side - textX).coerceAtLeast(0f), TextUtils.TruncateAt.END).also {
+                            cachedLabels[i] = it
+                        }
+                    } else {
+                        app.label
+                    }
+                    canvas.drawText(clipped, 0, clipped.length, textX, baseY, textPaint)
+                }
+                is ListRow.SettingsRow -> {
+                    val boxTop = sy + tile * 0.5f
+                    if (tilt.isIdentity && cRight > sqLeft && cLeft < sqRight) {
+                        if (boxTop > lastSqBottom) {
+                            canvas.drawRect(sqLeft.coerceAtLeast(cLeft), lastSqBottom.coerceAtLeast(cTop), sqRight.coerceAtMost(cRight), boxTop.coerceAtMost(cBot), bgPaint)
+                        }
+                        lastSqBottom = boxTop + tile
+                    }
+                    paint.reset()
+                    paint.style = Paint.Style.FILL
+                    paint.color = metro.accent
+                    canvas.drawRect(side, boxTop, side + tile, boxTop + tile, paint)
+                    val gs = tile * 0.6f
+                    canvas.drawGlyph(Glyph.SETTINGS, side + (tile - gs) / 2f, boxTop + (tile - gs) / 2f, gs, Color.WHITE, 0.075f, paint, path)
+
+                    textPaint.typeface = fonts.semilight
+                    textPaint.textSize = fonts.sp(21f)
+                    textPaint.letterSpacing = 0f
+                    textPaint.color = metro.fg
+                    val fm = textPaint.fontMetrics
+                    val textX = side + tile + tile * 0.24f
+                    val baseY = boxTop + tile / 2f - (fm.ascent + fm.descent) / 2f
+                    canvas.drawText("start+theme", textX, baseY, textPaint)
+                }
+            }
+
+            if (applyTilt) canvas.restore()
+        }
+
+        if (tilt.isIdentity && lastSqBottom < cBot && cRight > sqLeft && cLeft < sqRight) {
+            canvas.drawRect(sqLeft.coerceAtLeast(cLeft), lastSqBottom.coerceAtLeast(cTop), sqRight.coerceAtMost(cRight), cBot, bgPaint)
+        }
+
+        if (animating) postInvalidateOnAnimation()
+    }
+
+    private fun findFirstVisible(y: Float): Int {
+        var lo = 0
+        var hi = rows.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (rowTops[mid] + rowHeights[mid] < y) lo = mid + 1 else hi = mid - 1
+        }
+        return lo.coerceIn(0, rows.size)
+    }
+
+    private fun hitTestRow(y: Float): Int {
+        val cy = y + scrollOffset
+        var lo = 0
+        var hi = rows.size - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val t = rowTops[mid]
+            val b = t + rowHeights[mid]
+            when {
+                cy < t -> hi = mid - 1
+                cy >= b -> lo = mid + 1
+                else -> return mid
+            }
+        }
+        return -1
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (velocityTracker == null) velocityTracker = VelocityTracker.obtain()
+        velocityTracker?.addMovement(ev)
+
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!scroller.isFinished) scroller.abortAnimation()
+                downY = ev.y
+                lastY = ev.y
+                scrolling = false
+                longPressed = false
+                downRow = hitTestRow(ev.y)
+                if (downRow in rows.indices) {
+                    tiltRow = downRow
+                    val rowTop = rowTops[downRow] - scrollOffset
+                    tilt.press(ev.x, ev.y - rowTop, width.toFloat(), rowHeights[downRow], fonts.density)
+                    invalidate()
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    mainHandler.postDelayed(longPressRunnable, longPressMs)
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dy = ev.y - downY
+                if (!scrolling && abs(dy) > touchSlop) {
+                    scrolling = true
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    tilt.release()
+                    lastY = ev.y
+                }
+                if (scrolling) {
+                    val delta = lastY - ev.y
+                    lastY = ev.y
+                    scrollOffset = (scrollOffset + delta).coerceIn(0f, maxScrollY())
+                    invalidate()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                mainHandler.removeCallbacks(longPressRunnable)
+                tilt.release()
+                if (scrolling) {
+                    val vt = velocityTracker
+                    vt?.computeCurrentVelocity(1000)
+                    val vy = -(vt?.yVelocity ?: 0f).roundToInt()
+                    scroller.fling(0, scrollOffset.roundToInt(), 0, vy, 0, 0, 0, maxScrollY().roundToInt())
+                    postInvalidateOnAnimation()
+                } else if (!longPressed && downRow in rows.indices) {
+                    when (val r = rows[downRow]) {
+                        is ListRow.Header -> onTapHeader?.invoke()
+                        is ListRow.App -> onTapApp?.invoke(r.app)
+                        is ListRow.SettingsRow -> onTapSettings?.invoke()
+                    }
+                }
+                downRow = -1
+                scrolling = false
+                longPressed = false
+                velocityTracker?.recycle()
+                velocityTracker = null
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(longPressRunnable)
+                tilt.release()
+                downRow = -1
+                scrolling = false
+                longPressed = false
+                velocityTracker?.recycle()
+                velocityTracker = null
+                invalidate()
+                return true
+            }
+        }
+        return super.onTouchEvent(ev)
+    }
+}
+
+private fun drawLetterTile(
+    canvas: Canvas,
+    letter: String,
+    left: Float,
+    top: Float,
+    size: Float,
+    metro: Metro,
+    filled: Boolean,
+    enabled: Boolean,
+    fonts: MetroFonts,
+    paint: Paint,
+    textPaint: TextPaint,
+    path: Path
+) {
     val ink = when {
         !enabled -> metro.disabled
-        filled -> Color.White
-        else -> accent
+        filled -> Color.WHITE
+        else -> metro.accent
     }
-    Box(
-        modifier
-            .size(size)
-            .then(if (filled) Modifier.background(if (enabled) accent else metro.chrome) else Modifier.border(2.dp, if (enabled) accent else metro.disabled)),
-    ) {
-        if (letter == AppGroups.OTHER) {
-            GlyphIcon(Glyph.GLOBE, ink, size * 0.5f, Modifier.align(Alignment.BottomStart).padding(start = size * 0.1f, bottom = size * 0.1f))
-        } else {
-            BasicText(
-                letter,
-                style = MetroType.Letter.copy(color = ink, fontSize = MetroType.Letter.fontSize * (size.value / 50f)),
-                modifier = Modifier.align(Alignment.BottomStart).padding(start = size * 0.12f, bottom = size * 0.02f)
-            )
-        }
+    paint.reset()
+    paint.isAntiAlias = true
+    if (filled) {
+        paint.style = Paint.Style.FILL
+        paint.color = if (enabled) metro.accent else metro.chrome
+        canvas.drawRect(left, top, left + size, top + size, paint)
+    } else {
+        val sw = fonts.dp(2f)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = sw
+        paint.color = if (enabled) metro.accent else metro.disabled
+        val half = sw / 2f
+        canvas.drawRect(left + half, top + half, left + size - half, top + size - half, paint)
+    }
+
+    if (letter == AppGroups.OTHER) {
+        val gs = size * 0.5f
+        canvas.drawGlyph(Glyph.GLOBE, left + size * 0.1f, top + size - size * 0.1f - gs, gs, ink, 0.075f, paint, path)
+    } else {
+        textPaint.typeface = fonts.light
+        textPaint.textSize = fonts.sp(30f) * ((size / fonts.density) / 50f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = ink
+        val fm = textPaint.fontMetrics
+        canvas.drawText(letter, left + size * 0.12f, top + size - size * 0.02f - fm.descent, textPaint)
     }
 }
 
-@Composable
-private fun JumpList(available: Set<String>, topInset: Dp, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    val metro = LocalMetro.current
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .background(metro.bg.copy(alpha = 0.92f))
-            .pointerInput(Unit) { detectTapGestures { onDismiss() } }
-    ) {
-        val side = maxWidth * 0.05f
-        val gap = maxWidth * 0.025f
-        val cell = (maxWidth - side * 2 - gap * 3) / 4
-        Column(
-            Modifier.padding(start = side, end = side, top = topInset + side),
-            verticalArrangement = Arrangement.spacedBy(gap)
-        ) {
-            AppGroups.JUMP_KEYS.chunked(4).forEach { line ->
-                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    line.forEach { key ->
-                        val on = key in available
-                        LetterTile(
-                            key, cell, metro.accent, filled = true, enabled = on,
-                            modifier = Modifier
-                                .then(if (on) Modifier.tilt() else Modifier)
-                                .pointerInput(key, on) { detectTapGestures { if (on) onPick(key) } }
-                        )
-                    }
+private class JumpListView(
+    context: Context,
+    private val fonts: MetroFonts,
+    private var metro: Metro,
+    private val available: Set<String>,
+    private val topInsetPx: Int,
+    private val onPick: (String) -> Unit,
+    private val onDismiss: () -> Unit
+) : View(context) {
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    private val camera = Camera()
+    private val matrix3d = Matrix()
+    private var pressedIdx = -1
+    private val tilt = TiltAnim()
+
+    fun setTheme(m: Metro) {
+        metro = m
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (width <= 0 || height <= 0) return
+        val nowMs = SystemClock.uptimeMillis()
+        val animating = tilt.step(nowMs)
+
+        val scrim = Color.argb((255 * 0.92f).toInt(), Color.red(metro.bg), Color.green(metro.bg), Color.blue(metro.bg))
+        canvas.drawColor(scrim)
+
+        val side = width * 0.05f
+        val gap = width * 0.025f
+        val cell = (width - side * 2f - gap * 3f) / 4f
+        val keys = AppGroups.JUMP_KEYS
+        val startY = topInsetPx + side
+
+        for (i in keys.indices) {
+            val col = i % 4
+            val row = i / 4
+            val x = side + col * (cell + gap)
+            val y = startY + row * (cell + gap)
+            val key = keys[i]
+            val on = key in available
+            val doTilt = i == pressedIdx && on && !tilt.isIdentity
+            if (doTilt) {
+                canvas.save()
+                canvas.concat3D(camera, matrix3d, x + cell / 2f, y + cell / 2f, tilt.rx.value, tilt.ry.value, scale = tilt.sc.value, cameraZ = -9f * fonts.density)
+            }
+            drawLetterTile(canvas, key, x, y, cell, metro, filled = true, enabled = on, fonts, paint, textPaint, path)
+            if (doTilt) canvas.restore()
+        }
+        if (animating) postInvalidateOnAnimation()
+    }
+
+    private fun hitIndex(x: Float, y: Float): Int {
+        val side = width * 0.05f
+        val gap = width * 0.025f
+        val cell = (width - side * 2f - gap * 3f) / 4f
+        val startY = topInsetPx + side
+        val relX = x - side
+        val relY = y - startY
+        if (relX < 0f || relY < 0f) return -1
+        val step = cell + gap
+        val col = (relX / step).toInt()
+        val row = (relY / step).toInt()
+        if (col !in 0..3) return -1
+        if (relX - col * step > cell || relY - row * step > cell) return -1
+        val idx = row * 4 + col
+        return if (idx in AppGroups.JUMP_KEYS.indices) idx else -1
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val idx = hitIndex(ev.x, ev.y)
+                pressedIdx = idx
+                if (idx >= 0 && AppGroups.JUMP_KEYS[idx] in available) {
+                    val side = width * 0.05f
+                    val gap = width * 0.025f
+                    val cell = (width - side * 2f - gap * 3f) / 4f
+                    val lx = ev.x - (side + (idx % 4) * (cell + gap))
+                    val ly = ev.y - (topInsetPx + side + (idx / 4) * (cell + gap))
+                    tilt.press(lx, ly, cell, cell, fonts.density)
+                    invalidate()
                 }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                tilt.release()
+                val idx = hitIndex(ev.x, ev.y)
+                if (idx >= 0 && idx == pressedIdx) {
+                    val key = AppGroups.JUMP_KEYS[idx]
+                    if (key in available) onPick(key) else onDismiss()
+                } else {
+                    onDismiss()
+                }
+                pressedIdx = -1
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                tilt.release()
+                pressedIdx = -1
+                invalidate()
+                return true
             }
         }
+        return true
     }
 }
 
-@Composable
-private fun SearchBox(query: String, onChange: (String) -> Unit, onDone: () -> Unit, onClose: () -> Unit) {
-    val metro = LocalMetro.current
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Box(
-            Modifier
-                .weight(1f)
-                .background(Color.White)
-                .border(2.dp, metro.accent)
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-        ) {
-            BasicTextField(
-                value = query,
-                onValueChange = onChange,
-                singleLine = true,
-                textStyle = MetroType.ListTitle.copy(color = Color.Black),
-                cursorBrush = SolidColor(metro.accent),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }, onGo = { onDone() }, onSearch = { onDone() }),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus)
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        RoundGlyph(Glyph.BACK, metro.fg, metro.bg, 36.dp, Modifier.pointerInput(Unit) { detectTapGestures { onClose() } })
-    }
-}
-
-@Composable
-fun ContextMenu(items: List<Pair<String, () -> Unit>>, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
-    val metro = LocalMetro.current
-    val menuBg = if (metro.light) Color(0xFF1F1F1F) else Color.White
-    val menuFg = if (metro.light) Color.White else Color.Black
-    Column(
-        modifier
-            .fillMaxWidth()
-            .background(menuBg)
-            .padding(vertical = 14.dp)
-    ) {
-        items.forEach { (label, action) ->
-            BasicText(
-                label,
-                style = MetroType.Menu.copy(color = menuFg),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(label) {
-                        detectTapGestures {
-                            onDismiss()
-                            action()
-                        }
-                    }
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
-            )
+class ContextMenuView(
+    context: Context,
+    fonts: MetroFonts,
+    metro: Metro,
+    items: List<Pair<String, () -> Unit>>,
+    onDismiss: () -> Unit
+) : LinearLayout(context) {
+    init {
+        orientation = VERTICAL
+        val menuBg = if (metro.light) 0xFF1F1F1F.toInt() else Color.WHITE
+        val menuFg = if (metro.light) Color.WHITE else Color.BLACK
+        setBackgroundColor(menuBg)
+        val vPad = fonts.dpi(14f)
+        setPadding(0, vPad, 0, vPad)
+        isClickable = true
+        val hItem = fonts.dpi(24f)
+        val vItem = fonts.dpi(12f)
+        for ((label, action) in items) {
+            addView(TextView(context).apply {
+                text = label
+                typeface = fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                setTextColor(menuFg)
+                setPadding(hItem, vItem, hItem, vItem)
+                isClickable = true
+                setOnClickListener {
+                    onDismiss()
+                    action()
+                }
+            }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
     }
 }

@@ -2,9 +2,7 @@ package com.krnl.launcher.data.model
 
 import android.content.ComponentName
 import android.os.UserHandle
-import androidx.compose.runtime.Immutable
 
-@Immutable
 data class AppEntry(
     val packageName: String,
     val activityName: String,

@@ -1,6 +1,5 @@
 package com.krnl.launcher.domain
 
-import androidx.compose.runtime.Immutable
 import java.text.Normalizer
 import java.util.Locale
 
@@ -20,13 +19,10 @@ enum class TileSize(val code: Char, val w: Int, val h: Int) {
     }
 }
 
-@Immutable
 data class StartTile(val key: String, val size: TileSize)
 
-@Immutable
 data class PlacedTile(val tile: StartTile, val col: Int, val row: Int)
 
-@Immutable
 data class StartGrid(val placed: List<PlacedTile>, val columns: Int, val rows: Int)
 
 object StartLayout {

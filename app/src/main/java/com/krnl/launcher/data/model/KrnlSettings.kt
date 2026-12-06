@@ -1,7 +1,5 @@
 package com.krnl.launcher.data.model
 
-import androidx.compose.runtime.Immutable
-import com.krnl.launcher.data.repository.IconPackRepository
 import com.krnl.launcher.domain.PlayerMode
 import com.krnl.launcher.domain.TileNode
 import com.krnl.launcher.domain.TileTree
@@ -40,7 +38,6 @@ enum class KrnlThemeId(val cliName: String, val displayName: String, val tagline
     }
 }
 
-@Immutable
 data class KrnlSettings(
     val themeId: KrnlThemeId = KrnlThemeId.TOKYO_NIGHT,
     val pinnedKeys: List<String> = emptyList(),
@@ -67,7 +64,7 @@ data class KrnlSettings(
     val hideStatusBar: Boolean = false,
     val syncHomeWallpaper: Boolean = true,
     val aiPackage: String = "",
-    val iconPackId: String = IconPackRepository.ID_SYSTEM,
+    val iconPackId: String = "system",
     val tileTree: TileNode = TileTree.defaultLayout(),
     val notes: List<WriteNote> = emptyList(),
     val activeNoteId: String = ""

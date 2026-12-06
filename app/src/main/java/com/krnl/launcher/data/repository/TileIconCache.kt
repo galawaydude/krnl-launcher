@@ -10,31 +10,60 @@ import android.graphics.Color
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.LruCache
-import androidx.compose.runtime.Immutable
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import com.krnl.launcher.data.model.AppEntry
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 
-@Immutable
-data class TileIcon(val image: ImageBitmap, val glyph: Boolean, val color: Int)
+data class TileIcon(val bitmap: Bitmap, val glyph: Boolean, val color: Int)
 
-class TileIconCache(private val context: Context) {
+class TileIconCache(private val context: Context, private val io: Executor) {
 
     private val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
     private val dir = File(context.cacheDir, "tile_icons").apply { mkdirs() }
+    private val main = Handler(Looper.getMainLooper())
+    private val inFlight = ConcurrentHashMap<String, MutableList<(TileIcon?) -> Unit>>()
     private val index: MutableMap<String, String> by lazy {
         ConcurrentHashMap<String, String>().apply {
-            dir.list()?.forEach { name -> name.substringBeforeLast('_', "").takeIf { it.isNotEmpty() }?.let { put(it.substringBeforeLast('_'), name) } }
+            dir.list()?.forEach { name ->
+                name.substringBeforeLast('_', "").takeIf { it.isNotEmpty() }?.let {
+                    put(it.substringBeforeLast('_'), name)
+                }
+            }
         }
     }
     private val memory = object : LruCache<String, TileIcon>(MEMORY_BYTES) {
-        override fun sizeOf(key: String, value: TileIcon): Int = value.image.width * value.image.height * 4
+        override fun sizeOf(key: String, value: TileIcon): Int = value.bitmap.byteCount
     }
 
     fun peek(app: AppEntry): TileIcon? = synchronized(memory) { memory.get(app.key) }
+
+    fun loadAsync(app: AppEntry, onLoaded: (TileIcon?) -> Unit) {
+        peek(app)?.let {
+            onLoaded(it)
+            return
+        }
+        val key = app.key
+        val list = inFlight.compute(key) { _, existing ->
+            if (existing != null) {
+                existing.add(onLoaded)
+                existing
+            } else {
+                ArrayList<(TileIcon?) -> Unit>(2).apply { add(onLoaded) }
+            }
+        }
+        if (list != null && list.size > 1) return
+        io.execute {
+            val loaded = load(app)
+            val callbacks = inFlight.remove(key) ?: return@execute
+            main.post {
+                for (cb in callbacks) cb(loaded)
+            }
+        }
+    }
 
     fun load(app: AppEntry): TileIcon? {
         peek(app)?.let { return it }
@@ -49,7 +78,7 @@ class TileIconCache(private val context: Context) {
                 File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 index[base] = name
             }
-        }?.let { (bmp, glyph, color) -> TileIcon(bmp.asImageBitmap(), glyph, color) } ?: return null
+        }?.let { (bmp, glyph, color) -> TileIcon(bmp, glyph, color) } ?: return null
         synchronized(memory) { memory.put(app.key, icon) }
         return icon
     }
@@ -58,7 +87,8 @@ class TileIconCache(private val context: Context) {
         val parts = name.removeSuffix(".png").split('_')
         val color = parts.last().toLong(16).toInt()
         val glyph = parts[parts.size - 2] == "g"
-        BitmapFactory.decodeFile(File(dir, name).path)?.let { TileIcon(it.asImageBitmap(), glyph, color) }
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        BitmapFactory.decodeFile(File(dir, name).path, opts)?.let { TileIcon(it, glyph, color) }
     }.getOrNull()
 
     private fun clearStale(app: AppEntry) {
@@ -172,6 +202,6 @@ class TileIconCache(private val context: Context) {
         const val COLOR_PX = 96
         const val SAMPLE_PX = 24
         const val BINS = 12
-        const val MEMORY_BYTES = 3 * 512 * 1024
+        const val MEMORY_BYTES = 6 * 1024 * 1024
     }
 }

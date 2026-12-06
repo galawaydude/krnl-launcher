@@ -1,9 +1,7 @@
 package com.krnl.launcher.data.model
 
-import androidx.compose.runtime.Immutable
 import java.util.Locale
 
-@Immutable
 data class SystemTelemetry(
     val usedRamMb: Long = 0L,
     val totalRamMb: Long = 1L,

@@ -8,40 +8,27 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import android.provider.AlarmClock
-import android.provider.CalendarContract
-import android.provider.MediaStore
 import android.provider.Settings
 import android.provider.Telephony
 import com.krnl.launcher.data.model.AppEntry
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import com.krnl.launcher.util.StateHolder
 import java.util.Locale
+import java.util.concurrent.Executor
 
-class AppRepository(private val context: Context) {
+class AppRepository(private val context: Context, private val io: Executor) {
 
     private val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps
     private val userManager = context.getSystemService(Context.USER_SERVICE) as UserManager
     private val labelPrefs: SharedPreferences = context.getSharedPreferences("krnl_labels", Context.MODE_PRIVATE)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val main = Handler(Looper.getMainLooper())
 
-    private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
-    val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
-
-    private val _removingPackages = MutableStateFlow<Set<String>>(emptySet())
-    val removingPackages: StateFlow<Set<String>> = _removingPackages.asStateFlow()
+    val apps = StateHolder<List<AppEntry>>(emptyList())
 
     @Volatile
     private var eagerKeys: Set<String> = emptySet()
@@ -49,17 +36,17 @@ class AppRepository(private val context: Context) {
     @Volatile
     private var allLabelsResolved = false
 
+    @Volatile
+    var hasFullList = false
+        private set
+
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageRemoved(packageName: String?, user: UserHandle?) {
             if (!packageName.isNullOrBlank()) {
-                scope.launch {
-                    _removingPackages.value = _removingPackages.value + packageName
-                    delay(260L)
+                main.postDelayed({
                     invalidatePackage(packageName)
                     refresh()
-                    delay(120L)
-                    _removingPackages.value = _removingPackages.value - packageName
-                }
+                }, 260L)
             } else {
                 refresh()
             }
@@ -90,7 +77,33 @@ class AppRepository(private val context: Context) {
 
     fun start(pinnedKeys: Set<String>) {
         eagerKeys = pinnedKeys
+        restorePinnedSnapshot(pinnedKeys)
         refresh(resolveAll = false)
+    }
+
+    private fun restorePinnedSnapshot(pinnedKeys: Set<String>) {
+        if (pinnedKeys.isEmpty()) return
+        val myHandle = Process.myUserHandle()
+        val restored = ArrayList<AppEntry>(pinnedKeys.size)
+        for (key in pinnedKeys) {
+            if (key.startsWith("w:") || key.contains('@')) continue
+            val slash = key.indexOf('/')
+            if (slash <= 0 || slash >= key.lastIndex) continue
+            val pkg = key.substring(0, slash)
+            val act = key.substring(slash + 1)
+            val cached = labelPrefs.getString(key, null)
+            val sep = cached?.indexOf('|') ?: -1
+            val label = if (cached != null && sep >= 0 && sep < cached.lastIndex) {
+                cached.substring(sep + 1)
+            } else {
+                fallbackLabel(pkg)
+            }
+            restored.add(AppEntry(pkg, act, label, myHandle, false))
+        }
+        if (restored.isNotEmpty()) {
+            restored.sortBy { it.label.lowercase(Locale.US) }
+            apps.value = restored
+        }
     }
 
     fun ensureAllLabelsResolved() {
@@ -125,7 +138,7 @@ class AppRepository(private val context: Context) {
     }
 
     fun refresh(resolveAll: Boolean = allLabelsResolved) {
-        scope.launch {
+        io.execute {
             val localeTag = Locale.getDefault().toLanguageTag()
             if (labelPrefs.getString(KEY_LOCALE, null) != localeTag) {
                 labelPrefs.edit().clear().putString(KEY_LOCALE, localeTag).apply()
@@ -180,7 +193,8 @@ class AppRepository(private val context: Context) {
             if (dirty) editor.apply()
             allLabelsResolved = !unresolved
             loaded.sortBy { it.label.lowercase(Locale.US) }
-            _apps.value = loaded
+            hasFullList = true
+            apps.value = loaded
         }
     }
 
@@ -303,7 +317,7 @@ class AppRepository(private val context: Context) {
                     ?: byIntent(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")))
                     ?: byKeywords("messaging", "messages")
             },
-            { byIntent(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ?: byKeywords("camera") },
+            { byIntent(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ?: byKeywords("camera") },
             {
                 byIntent(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE))
                     ?: byKeywords("browser", "chrome", "firefox")
@@ -328,24 +342,6 @@ class AppRepository(private val context: Context) {
             refresh(resolveAll = false)
         }
         return slots
-    }
-
-    fun openDefaultCalendar() {
-        runCatching {
-            val intent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_APP_CALENDAR)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        }.onFailure {
-            runCatching {
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    data = CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build()
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
-        }
     }
 
     fun openDefaultHomeSettings() {

@@ -1,354 +1,729 @@
 package com.krnl.launcher
 
+import android.app.Activity
 import android.app.WallpaperManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import com.krnl.launcher.data.repository.WidgetData
+import com.krnl.launcher.domain.WidgetKind
+import com.krnl.launcher.domain.WriteNote
+import com.krnl.launcher.ui.StartController
+import com.krnl.launcher.ui.StartUi
+import com.krnl.launcher.ui.lumia.AppListView
+import com.krnl.launcher.ui.lumia.ContextMenuView
 import com.krnl.launcher.ui.lumia.Glyph
-import com.krnl.launcher.ui.lumia.GlyphIcon
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.krnl.launcher.ui.StartViewModel
-import com.krnl.launcher.ui.lumia.AppListScreen
-import com.krnl.launcher.ui.lumia.LocalMetro
+import com.krnl.launcher.ui.lumia.Metro
 import com.krnl.launcher.ui.lumia.MetroEase
-import com.krnl.launcher.ui.lumia.MetroTheme
-import com.krnl.launcher.ui.lumia.MetroType
-import com.krnl.launcher.ui.lumia.SettingsScreen
-import com.krnl.launcher.ui.lumia.StartScreen
+import com.krnl.launcher.ui.lumia.MetroFonts
+import com.krnl.launcher.ui.lumia.MetroPagerView
+import com.krnl.launcher.ui.lumia.MusicAction
+import com.krnl.launcher.ui.lumia.NotesOverlayView
+import com.krnl.launcher.ui.lumia.SCRIM_40
+import com.krnl.launcher.ui.lumia.SettingsOverlayView
+import com.krnl.launcher.ui.lumia.StartView
+import com.krnl.launcher.ui.lumia.WidgetPickerView
+import com.krnl.launcher.ui.lumia.drawGlyph
 import com.krnl.launcher.ui.lumia.metroFor
 import com.krnl.launcher.util.Haptics
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-class MainActivity : ComponentActivity() {
+class MainActivity : Activity() {
 
-    private val viewModel: StartViewModel by viewModels()
-    private val homePresses = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private lateinit var krnl: KrnlApplication
+    private lateinit var ctrl: StartController
+    private lateinit var fonts: MetroFonts
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
-            homePresses.tryEmit(Unit)
+    private lateinit var root: FrameLayout
+    private lateinit var pager: MetroPagerView
+    private lateinit var startView: StartView
+    private lateinit var appListView: AppListView
+    private lateinit var statusBarScrim: View
+    private lateinit var navBar: NavBarView
+
+    private var moreOverlay: FrameLayout? = null
+    private var widgetsOverlay: WidgetPickerView? = null
+    private var notesOverlay: NotesOverlayView? = null
+    private var settingsOverlay: SettingsOverlayView? = null
+    private var toastView: TextView? = null
+
+    private var uiState: StartUi = StartUi()
+    private var metro: Metro = metroFor("cobalt", false)
+    private var widgetData: WidgetData = WidgetData()
+    private var notesList: List<WriteNote> = emptyList()
+
+    private var topInsetPx: Int = 0
+    private var systemBottomPx: Int = 0
+    private var imeBottomPx: Int = 0
+
+    private var editKey: String? = null
+    private var moreFor: String? = null
+    private var widgetsOpen: Boolean = false
+    private var notesOpen: Boolean = false
+    private var noteId: String? = null
+    private var settingsOpen: Boolean = false
+    private var pickingAccent: Boolean = false
+    private var exiting: Boolean = false
+    private var resumed: Boolean = false
+    private var lastLightBar: Boolean? = null
+    private var lastBgApplied: Int = 0
+    private var lastWidgetKinds: Set<WidgetKind> = emptySet()
+
+    private val unsubs = ArrayList<() -> Unit>(4)
+    private var backCallback: OnBackInvokedCallback? = null
+
+    private val widgetRefreshTick = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            ctrl.refreshWidgets()
+            mainHandler.postDelayed(this, 60_000L)
         }
+    }
+
+    private val toastDismiss = Runnable {
+        toastView?.let { root.removeView(it) }
+        toastView = null
+    }
+
+    private val bgTrimGc = Runnable {
+        if (!resumed) {
+            startView.trimRenderCache()
+            appListView.trimRenderCache()
+            System.gc()
+        }
+    }
+
+    private val prewarmAppList = Runnable {
+        if (resumed) appListView.prewarmTopRows()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContent {
-            val ui by viewModel.ui.collectAsStateWithLifecycle()
-            val metro = remember(ui.prefs.accent, ui.prefs.light, ui.prefs.appColors) { metroFor(ui.prefs.accent, ui.prefs.light, ui.prefs.appColors) }
+        krnl = application as KrnlApplication
+        ctrl = krnl.controller
+        fonts = MetroFonts(this)
 
-            LaunchedEffect(metro.light) {
-                val style = if (metro.light) SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT) else SystemBarStyle.dark(Color.TRANSPARENT)
-                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
-            }
+        window.setFormat(PixelFormat.OPAQUE)
+        configureEdgeToEdge()
 
-            LaunchedEffect(metro.bg) {
-                val argb = metro.bg.toArgb()
-                window.setBackgroundDrawable(ColorDrawable(argb))
-                if (viewModel.lastWallpaperArgb() != argb) {
-                    withContext(Dispatchers.IO) {
-                        val ok = runCatching {
-                            val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
-                            bmp.eraseColor(argb)
-                            WallpaperManager.getInstance(applicationContext)
-                                .setBitmap(bmp, null, false, WallpaperManager.FLAG_SYSTEM)
-                            bmp.recycle()
-                            true
-                        }.getOrDefault(false)
-                        if (ok) viewModel.setLastWallpaperArgb(argb)
+        root = FrameLayout(this)
+        pager = MetroPagerView(this)
+        startView = StartView(this, fonts, ctrl::peekIcon, ctrl::loadIconAsync).apply {
+            onTap = { tile, app ->
+                if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
+                val kind = WidgetKind.of(tile.key)
+                if (app == null) {
+                    when (kind) {
+                        WidgetKind.NOTES -> {
+                            noteId = null
+                            openNotes()
+                        }
+                        null -> Unit
+                        else -> ctrl.widgetTap(kind)
                     }
+                } else {
+                    ctrl.launch(app)
                 }
             }
+            onSwipeNotes = {
+                setEditKeyState(null)
+                noteId = ctrl.newNote()
+                openNotes()
+            }
+            onMusicAction = { action ->
+                if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
+                when (action) {
+                    MusicAction.PREV -> ctrl.musicPrev()
+                    MusicAction.TOGGLE -> ctrl.musicToggle()
+                    MusicAction.NEXT -> ctrl.musicNext()
+                    MusicAction.OPEN -> ctrl.musicOpenApp()
+                }
+            }
+            onEdit = { key ->
+                if (key != null && editKey == null && uiState.prefs.haptics) Haptics.heavy(this@MainActivity, true)
+                setEditKeyState(key)
+            }
+            onUnpin = { key ->
+                ctrl.unpin(key)
+                setEditKeyState(null)
+            }
+            onResize = { key -> ctrl.resize(key) }
+            onMore = { key -> openMoreMenu(key) }
+            onMove = { key, toIndex -> ctrl.move(key, toIndex) }
+            onBackgroundLongPress = { openSettings() }
+        }
 
-            MetroTheme(metro) {
-                Root(viewModel, homePresses)
+        appListView = AppListView(this, fonts, ctrl::peekIcon, ctrl::loadIconAsync).apply {
+            onLaunch = { ctrl.launch(it) }
+            onPin = { app ->
+                ctrl.pin(app)
+                pager.setPage(0, animate = true)
+            }
+            onUnpin = { ctrl.unpin(it.key) }
+            onUninstall = { ctrl.uninstall(it) }
+            onInfo = { ctrl.appInfo(it) }
+            onOpenSettings = { openSettings() }
+        }
+
+        pager.addView(startView)
+        pager.addView(appListView)
+        pager.onPageChanged = { page ->
+            startView.setPagerBusy(page != 0)
+            if (page == 1) ctrl.resolveAllLabels() else appListView.reset()
+        }
+        pager.onPagerScrolling = { busy ->
+            startView.setPagerBusy(busy || pager.currentPage != 0)
+        }
+
+        statusBarScrim = View(this)
+        navBar = NavBarView(
+            this, fonts,
+            onWidgets = {
+                setEditKeyState(null)
+                openWidgets()
+            },
+            onStart = {
+                when {
+                    editKey != null -> setEditKeyState(null)
+                    pager.currentPage == 0 -> pager.setPage(1, animate = true)
+                    else -> pager.setPage(0, animate = true)
+                }
+            },
+            onSearch = {
+                setEditKeyState(null)
+                pager.setPage(1, animate = true)
+                appListView.openSearch()
+            }
+        )
+
+        root.addView(pager, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(statusBarScrim, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 0, Gravity.TOP))
+        root.addView(navBar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, fonts.dpi(NAV_BAR_DP), Gravity.BOTTOM))
+
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val top: Int
+            val bottom: Int
+            val ime: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                top = safe.top
+                bottom = safe.bottom
+                ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                top = insets.systemWindowInsetTop
+                @Suppress("DEPRECATION")
+                bottom = insets.systemWindowInsetBottom
+                ime = 0
+            }
+            applyInsets(top, bottom, ime)
+            insets
+        }
+
+        setContentView(root)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val cb = OnBackInvokedCallback { handleBackNavigation() }
+            backCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
+        }
+
+        unsubs += ctrl.ui.observe { onUiChanged(it) }
+        unsubs += ctrl.notes.observe { list ->
+            notesList = list
+            syncWidgetsToStart()
+            notesOverlay?.update(notesList, noteId, metro)
+        }
+        unsubs += ctrl.widgetData.observe { data ->
+            widgetData = data
+            syncWidgetsToStart()
+        }
+        unsubs += ctrl.observeMessages { showToast(it) }
+    }
+
+    private fun configureEdgeToEdge() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+    }
+
+    private fun applySystemBarAppearance(light: Boolean) {
+        if (lastLightBar == light) return
+        lastLightBar = light
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (light) mask else 0, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            var flags = window.decorView.systemUiVisibility
+            @Suppress("DEPRECATION")
+            val mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            flags = if (light) flags or mask else flags and mask.inv()
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = flags
+        }
+    }
+
+    private fun applyInsets(top: Int, bottom: Int, ime: Int) {
+        val navPx = fonts.dpi(NAV_BAR_DP)
+        if (topInsetPx != top || systemBottomPx != bottom) {
+            topInsetPx = top
+            systemBottomPx = bottom
+            statusBarScrim.layoutParams = (statusBarScrim.layoutParams as FrameLayout.LayoutParams).apply { height = top }
+            navBar.setBottomInset(bottom)
+            navBar.layoutParams = (navBar.layoutParams as FrameLayout.LayoutParams).apply { height = navPx + bottom }
+            startView.setInsets(top, bottom + navPx)
+            appListView.setInsets(top, bottom + navPx)
+        }
+        if (imeBottomPx != ime) {
+            imeBottomPx = ime
+            notesOverlay?.setImeBottom(ime)
+        }
+    }
+
+    private fun onUiChanged(ui: StartUi) {
+        uiState = ui
+        val nextMetro = metroFor(ui.prefs.accent, ui.prefs.light, ui.prefs.appColors)
+        if (nextMetro != metro) {
+            metro = nextMetro
+            statusBarScrim.setBackgroundColor(metro.bg)
+            navBar.setTheme(metro)
+            startView.setTheme(metro)
+            appListView.setTheme(metro)
+            applySystemBarAppearance(metro.light)
+            if (lastBgApplied != metro.bg) {
+                lastBgApplied = metro.bg
+                window.setBackgroundDrawable(ColorDrawable(metro.bg))
+                syncWallpaper(metro.bg)
             }
         }
-    }
-}
 
-@Composable
-private fun Root(vm: StartViewModel, homePresses: MutableSharedFlow<Unit>) {
-    val ui by vm.ui.collectAsStateWithLifecycle()
-    val metro = LocalMetro.current
-    val context = LocalContext.current
-    val density = LocalDensity.current
-    val lifecycle = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
-    val pager = rememberPagerState(pageCount = { 2 })
-    val insets = WindowInsets.safeDrawing
-    val top = with(density) { insets.getTop(this).toDp() }
-    val systemBottom = with(density) { insets.getBottom(this).toDp() }
-    val bottom = systemBottom + NAV_BAR
+        val cols = if (ui.prefs.moreTiles) 6 else 4
+        startView.setTiles(ui.tiles, cols)
+        appListView.setData(ui.groups, ui.pinned)
+        widgetsOverlay?.updatePinned(ui.pinned)
+        settingsOverlay?.update(ui.prefs, metro, pickingAccent)
+        notesOverlay?.update(notesList, noteId, metro)
 
-    var editKey by remember { mutableStateOf<String?>(null) }
-    var settings by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
-    var exiting by remember { mutableStateOf(false) }
-    var entering by remember { mutableIntStateOf(0) }
-    var listReset by remember { mutableIntStateOf(0) }
-    var toast by remember { mutableStateOf<String?>(null) }
-    var searchNow by remember { mutableStateOf(false) }
-
-    fun closeAll() {
-        picking = false
-        settings = false
-        editKey = null
+        val kinds = ui.tiles.mapNotNullTo(HashSet()) { WidgetKind.of(it.first.key) }
+        if (kinds != lastWidgetKinds) {
+            lastWidgetKinds = kinds
+            ctrl.refreshWidgets()
+        }
     }
 
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, e ->
-            when (e) {
-                Lifecycle.Event.ON_RESUME -> if (exiting) {
-                    exiting = false
-                    entering++
-                }
-                Lifecycle.Event.ON_STOP -> {
-                    editKey = null
-                    picking = false
-                    if (pager.currentPage != 0) scope.launch { pager.scrollToPage(0) }
-                }
-                else -> Unit
+    private fun syncWallpaper(argb: Int) {
+        if (ctrl.lastWallpaperArgb() == argb) return
+        krnl.ioExecutor.execute {
+            val ok = runCatching {
+                val bmp = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(argb)
+                WallpaperManager.getInstance(applicationContext)
+                    .setBitmap(bmp, null, false, WallpaperManager.FLAG_SYSTEM)
+                bmp.recycle()
+                true
+            }.getOrDefault(false)
+            if (ok) ctrl.setLastWallpaperArgb(argb)
+        }
+    }
+
+    private fun syncWidgetsToStart() {
+        var latest: WriteNote? = null
+        var count = 0
+        for (n in notesList) {
+            if (n.content.isNotBlank()) {
+                count++
+                if (latest == null || n.updatedAtMs > latest.updatedAtMs) latest = n
             }
         }
-        lifecycle.lifecycle.addObserver(observer)
-        onDispose { lifecycle.lifecycle.removeObserver(observer) }
+        startView.setWidgetState(widgetData, latest, count)
     }
 
-    LaunchedEffect(Unit) {
-        homePresses.collect {
-            closeAll()
-            listReset++
-            if (pager.currentPage != 0) pager.animateScrollToPage(0)
+    private fun syncPagerScrollEnabled() {
+        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && moreFor == null
+    }
+
+    private fun setEditKeyState(key: String?) {
+        editKey = key
+        startView.setEditKey(key)
+        syncPagerScrollEnabled()
+    }
+
+    private fun openMoreMenu(key: String) {
+        closeMoreMenu()
+        moreFor = key
+        syncPagerScrollEnabled()
+        val app = ctrl.appFor(key)
+        val items = buildList {
+            if (app != null) {
+                add("open" to {
+                    setEditKeyState(null)
+                    ctrl.launch(app)
+                })
+                add("app info" to { ctrl.appInfo(app) })
+                add("uninstall" to {
+                    setEditKeyState(null)
+                    ctrl.uninstall(app)
+                })
+            }
+            add("resize" to { ctrl.resize(key) })
+            add("unpin from start" to {
+                setEditKeyState(null)
+                ctrl.unpin(key)
+            })
+        }
+        val wrap = FrameLayout(this).apply {
+            setBackgroundColor(SCRIM_40)
+            isClickable = true
+            setOnClickListener { closeMoreMenu() }
+        }
+        val sheet = ContextMenuView(this, fonts, metro, items) { closeMoreMenu() }
+        val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            bottomMargin = systemBottomPx
+        }
+        wrap.addView(sheet, lp)
+        moreOverlay = wrap
+        root.addView(wrap, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun closeMoreMenu() {
+        moreFor = null
+        moreOverlay?.let { root.removeView(it) }
+        moreOverlay = null
+        syncPagerScrollEnabled()
+    }
+
+    private fun openWidgets() {
+        if (widgetsOpen) return
+        widgetsOpen = true
+        syncPagerScrollEnabled()
+        val view = WidgetPickerView(this, fonts, metro, uiState.pinned, topInsetPx, systemBottomPx) { kind ->
+            val added = ctrl.toggleWidget(kind)
+            if (added) {
+                closeWidgets()
+                startView.revealBottom()
+                if (pager.currentPage != 0) pager.setPage(0, animate = true)
+            }
+        }.apply {
+            alpha = 0f
+            translationY = resources.displayMetrics.heightPixels / 6f
+        }
+        widgetsOverlay = view
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).translationY(0f).setDuration(320L).setInterpolator(MetroEase).start()
+    }
+
+    private fun closeWidgets(immediate: Boolean = false) {
+        widgetsOpen = false
+        val view = widgetsOverlay
+        widgetsOverlay = null
+        syncPagerScrollEnabled()
+        if (view == null) return
+        view.animate().cancel()
+        if (immediate) {
+            root.removeView(view)
+        } else {
+            view.animate().alpha(0f).setDuration(140L).withEndAction { root.removeView(view) }.start()
         }
     }
 
-    LaunchedEffect(Unit) {
-        vm.messages.collect { toast = it }
+    private fun openNotes() {
+        if (notesOpen) {
+            notesOverlay?.update(notesList, noteId, metro)
+            return
+        }
+        notesOpen = true
+        syncPagerScrollEnabled()
+        val view = NotesOverlayView(
+            this, fonts, metro, notesList, noteId, topInsetPx, systemBottomPx,
+            onOpen = {
+                noteId = it
+                notesOverlay?.update(notesList, noteId, metro)
+            },
+            onNew = {
+                noteId = ctrl.newNote()
+                notesOverlay?.update(notesList, noteId, metro)
+            },
+            onChange = ctrl::saveNote,
+            onDelete = ctrl::deleteNote
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+        }
+        notesOverlay = view
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
     }
 
-    LaunchedEffect(toast) {
-        if (toast != null) {
-            delay(2200)
-            toast = null
+    private fun closeNoteEditor() {
+        noteId?.let { ctrl.closeNote(it) }
+        noteId = null
+        notesOverlay?.update(notesList, null, metro)
+    }
+
+    private fun closeNotes(immediate: Boolean = false) {
+        noteId?.let { ctrl.closeNote(it) }
+        noteId = null
+        notesOpen = false
+        val view = notesOverlay
+        notesOverlay = null
+        syncPagerScrollEnabled()
+        if (view == null) return
+        view.animate().cancel()
+        if (immediate) {
+            root.removeView(view)
+        } else {
+            view.animate()
+                .alpha(0f)
+                .translationX(resources.displayMetrics.widthPixels / 8f)
+                .setDuration(160L)
+                .withEndAction { root.removeView(view) }
+                .start()
         }
     }
 
-    LaunchedEffect(pager.currentPage) {
-        if (pager.currentPage == 1) vm.resolveAllLabels() else listReset++
+    private fun openSettings() {
+        if (settingsOpen) return
+        settingsOpen = true
+        pickingAccent = false
+        syncPagerScrollEnabled()
+        val view = SettingsOverlayView(
+            this, fonts, metro, uiState.prefs, topInsetPx, systemBottomPx + fonts.dpi(NAV_BAR_DP),
+            onPicking = {
+                pickingAccent = it
+                settingsOverlay?.update(uiState.prefs, metro, pickingAccent)
+            },
+            onAccent = ctrl::setAccent,
+            onLight = ctrl::setLight,
+            onMoreTiles = ctrl::setMoreTiles,
+            onHaptics = ctrl::setHaptics,
+            onAppColors = ctrl::setAppColors,
+            onDefaultHome = ctrl::openHomeSettings
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+        }
+        settingsOverlay = view
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
     }
 
-    BackHandler(enabled = true) {
+    private fun closeSettings(immediate: Boolean = false) {
+        pickingAccent = false
+        settingsOpen = false
+        val view = settingsOverlay
+        settingsOverlay = null
+        syncPagerScrollEnabled()
+        if (view == null) return
+        view.animate().cancel()
+        if (immediate) {
+            root.removeView(view)
+        } else {
+            view.animate()
+                .alpha(0f)
+                .translationX(resources.displayMetrics.widthPixels / 8f)
+                .setDuration(160L)
+                .withEndAction { root.removeView(view) }
+                .start()
+        }
+    }
+
+    private fun showToast(msg: String) {
+        mainHandler.removeCallbacks(toastDismiss)
+        toastView?.let { root.removeView(it) }
+        val tv = TextView(this).apply {
+            text = msg
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(metro.bg)
+            setBackgroundColor(metro.fg)
+            setPadding(fonts.dpi(16f), fonts.dpi(10f), fonts.dpi(16f), fonts.dpi(10f))
+        }
+        val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = systemBottomPx + fonts.dpi(NAV_BAR_DP + 24f)
+        }
+        toastView = tv
+        root.addView(tv, lp)
+        mainHandler.postDelayed(toastDismiss, 2200L)
+    }
+
+    private fun closeAllOverlays() {
+        closeMoreMenu()
+        closeSettings(immediate = true)
+        closeWidgets(immediate = true)
+        closeNotes(immediate = true)
+        setEditKeyState(null)
+    }
+
+    private fun handleBackNavigation() {
         when {
-            picking -> picking = false
-            settings -> settings = false
-            editKey != null -> editKey = null
-            pager.currentPage != 0 -> scope.launch { pager.animateScrollToPage(0) }
+            moreFor != null -> closeMoreMenu()
+            pickingAccent -> {
+                pickingAccent = false
+                settingsOverlay?.update(uiState.prefs, metro, false)
+            }
+            settingsOpen -> closeSettings()
+            widgetsOpen -> closeWidgets()
+            noteId != null -> closeNoteEditor()
+            notesOpen -> closeNotes()
+            editKey != null -> setEditKeyState(null)
+            pager.currentPage == 1 && appListView.handleBack() -> Unit
+            pager.currentPage != 0 -> pager.setPage(0, animate = true)
             else -> Unit
         }
     }
 
-    Box(Modifier.fillMaxSize().background(metro.bg)) {
-        HorizontalPager(
-            state = pager,
-            userScrollEnabled = editKey == null && !settings,
-            beyondViewportPageCount = 0,
-            key = { it }
-        ) { page ->
-            if (page == 0) {
-                StartScreen(
-                    tiles = ui.tiles,
-                    columns = if (ui.prefs.moreTiles) 6 else 4,
-                    editKey = editKey,
-                    exiting = exiting,
-                    entering = entering,
-                    topInset = top,
-                    bottomInset = bottom,
-                    iconFor = vm::icon,
-                    peekIcon = vm::peekIcon,
-                    onTap = { app, _ ->
-                        if (ui.prefs.haptics) Haptics.tick(context, true)
-                        if (!exiting) {
-                            exiting = true
-                            scope.launch {
-                                delay(300)
-                                vm.launch(app)
-                                delay(1200)
-                                if (exiting && lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                                    exiting = false
-                                    entering++
-                                }
-                            }
-                        }
-                    },
-                    onEdit = {
-                        if (it != null && editKey == null && ui.prefs.haptics) Haptics.heavy(context, true)
-                        editKey = it
-                    },
-                    onUnpin = {
-                        vm.unpin(it)
-                        editKey = null
-                    },
-                    onResize = vm::resize,
-                    onMove = vm::move,
-                    onBackgroundLongPress = { settings = true }
-                )
-            } else {
-                AppListScreen(
-                    groups = ui.groups,
-                    pinned = ui.pinned,
-                    topInset = top,
-                    bottomInset = bottom,
-                    iconFor = vm::icon,
-                    peekIcon = vm::peekIcon,
-                    onLaunch = vm::launch,
-                    onPin = {
-                        vm.pin(it)
-                        scope.launch { pager.animateScrollToPage(0) }
-                    },
-                    onUnpin = { vm.unpin(it.key) },
-                    onUninstall = vm::uninstall,
-                    onInfo = vm::appInfo,
-                    onOpenSettings = { settings = true },
-                    resetKey = listReset,
-                    searchNow = searchNow,
-                    onSearchOpened = { searchNow = false }
-                )
-            }
-        }
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        handleBackNavigation()
+    }
 
-        NavBar(
-            bottomInset = systemBottom,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            onStart = {
-                when {
-                    editKey != null -> editKey = null
-                    pager.currentPage == 0 -> scope.launch { pager.animateScrollToPage(1) }
-                    else -> scope.launch { pager.animateScrollToPage(0) }
-                }
-            },
-            onSearch = {
-                editKey = null
-                searchNow = true
-                scope.launch { pager.animateScrollToPage(1) }
-            }
-        )
-
-        AnimatedVisibility(
-            visible = settings,
-            enter = fadeIn(tween(120)) + slideInHorizontally(tween(320, easing = MetroEase)) { it / 5 },
-            exit = fadeOut(tween(140)) + slideOutHorizontally(tween(160)) { it / 8 }
-        ) {
-            SettingsScreen(
-                prefs = ui.prefs,
-                topInset = top,
-                bottomInset = bottom,
-                picking = picking,
-                onPicking = { picking = it },
-                onAccent = vm::setAccent,
-                onLight = vm::setLight,
-                onMoreTiles = vm::setMoreTiles,
-                onHaptics = vm::setHaptics,
-                onAppColors = vm::setAppColors,
-                onDefaultHome = vm::openHomeSettings
-            )
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            closeAllOverlays()
+            appListView.reset()
+            if (pager.currentPage != 0) pager.setPage(0, animate = true)
         }
+    }
 
-        toast?.let {
-            BasicText(
-                it,
-                style = MetroType.ListSub.copy(color = metro.bg),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottom + 24.dp)
-                    .background(metro.fg)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-            )
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        mainHandler.removeCallbacks(bgTrimGc)
+        startView.setResumed(true)
+        mainHandler.removeCallbacks(widgetRefreshTick)
+        mainHandler.post(widgetRefreshTick)
+        mainHandler.removeCallbacks(prewarmAppList)
+        mainHandler.postDelayed(prewarmAppList, 450L)
+    }
+
+    override fun onPause() {
+        resumed = false
+        startView.setResumed(false)
+        mainHandler.removeCallbacks(widgetRefreshTick)
+        mainHandler.removeCallbacks(prewarmAppList)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        setEditKeyState(null)
+        if (pickingAccent) {
+            pickingAccent = false
+            settingsOverlay?.update(uiState.prefs, metro, false)
         }
+        closeMoreMenu()
+        if (pager.currentPage != 0) pager.setPage(0, animate = false)
+        startView.trimRenderCache()
+        appListView.trimRenderCache()
+        mainHandler.removeCallbacks(bgTrimGc)
+        mainHandler.postDelayed(bgTrimGc, 400L)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        for (u in unsubs) u()
+        unsubs.clear()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+        }
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val NAV_BAR_DP = 48f
     }
 }
 
-private val NAV_BAR = 48.dp
+private class NavBarView(
+    context: Context,
+    private val fonts: MetroFonts,
+    private val onWidgets: () -> Unit,
+    private val onStart: () -> Unit,
+    private val onSearch: () -> Unit
+) : View(context) {
 
-@Composable
-private fun NavBar(bottomInset: androidx.compose.ui.unit.Dp, onStart: () -> Unit, onSearch: () -> Unit, modifier: Modifier = Modifier) {
-    val metro = LocalMetro.current
-    Box(
-        modifier
-            .fillMaxWidth()
-            .background(metro.bg)
-            .padding(bottom = bottomInset)
-            .height(NAV_BAR)
-    ) {
-        Box(
-            Modifier
-                .align(Alignment.Center)
-                .size(NAV_BAR * 1.6f, NAV_BAR)
-                .pointerInput(Unit) { detectTapGestures { onStart() } },
-            contentAlignment = Alignment.Center
-        ) {
-            GlyphIcon(Glyph.LIST, metro.fg, 26.dp, weight = 0.09f)
+    private var metro: Metro = metroFor("cobalt", false)
+    private var bottomInsetPx: Int = 0
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+
+    fun setTheme(m: Metro) {
+        metro = m
+        invalidate()
+    }
+
+    fun setBottomInset(bottom: Int) {
+        bottomInsetPx = bottom
+        invalidate()
+    }
+
+    override fun isOpaque(): Boolean = true
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(metro.bg)
+        val barH = height - bottomInsetPx
+        if (barH <= 0 || width <= 0) return
+        val cy = barH / 2f
+        val pad = fonts.dp(28f)
+        val hitW = fonts.dp(48f * 1.6f)
+
+        val addSz = fonts.dp(24f)
+        val addCx = pad + hitW / 2f
+        canvas.drawGlyph(Glyph.ADD, addCx - addSz / 2f, cy - addSz / 2f, addSz, metro.fg, 0.09f, paint, path)
+
+        val listSz = fonts.dp(26f)
+        val listCx = width / 2f
+        canvas.drawGlyph(Glyph.LIST, listCx - listSz / 2f, cy - listSz / 2f, listSz, metro.fg, 0.09f, paint, path)
+
+        val searchSz = fonts.dp(26f)
+        val searchCx = width - pad - hitW / 2f
+        canvas.drawGlyph(Glyph.SEARCH, searchCx - searchSz / 2f, cy - searchSz / 2f, searchSz, metro.fg, 0.09f, paint, path)
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_UP) {
+            val barH = height - bottomInsetPx
+            if (ev.y <= barH) {
+                val pad = fonts.dp(28f)
+                val hitW = fonts.dp(48f * 1.6f)
+                val x = ev.x
+                when {
+                    x >= pad && x <= pad + hitW -> onWidgets()
+                    x >= width / 2f - hitW / 2f && x <= width / 2f + hitW / 2f -> onStart()
+                    x >= width - pad - hitW && x <= width - pad -> onSearch()
+                }
+            }
         }
-        Box(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 28.dp)
-                .size(NAV_BAR * 1.6f, NAV_BAR)
-                .pointerInput(Unit) { detectTapGestures { onSearch() } },
-            contentAlignment = Alignment.Center
-        ) {
-            GlyphIcon(Glyph.SEARCH, metro.fg, 26.dp, weight = 0.09f)
-        }
+        return true
     }
 }

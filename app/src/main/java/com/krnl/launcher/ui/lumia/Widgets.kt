@@ -1,0 +1,742 @@
+package com.krnl.launcher.ui.lumia
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.format.DateFormat
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.krnl.launcher.data.repository.WidgetData
+import com.krnl.launcher.domain.TileSize
+import com.krnl.launcher.domain.WidgetKind
+import com.krnl.launcher.domain.WriteNote
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+fun glyphFor(kind: WidgetKind): Glyph = when (kind) {
+    WidgetKind.WELLBEING -> Glyph.HOURGLASS
+    WidgetKind.NOTES -> Glyph.NOTE
+    WidgetKind.MUSIC -> Glyph.MUSIC
+    WidgetKind.ALARM -> Glyph.ALARM
+    WidgetKind.TORCH -> Glyph.TORCH
+}
+
+fun compactDuration(ms: Long): String {
+    val minutes = ms / 60_000L
+    val h = minutes / 60
+    val m = minutes % 60
+    return when {
+        h == 0L -> "${m}m"
+        m == 0L -> "${h}h"
+        else -> "${h}h ${m}m"
+    }
+}
+
+fun blendArgb(from: Int, to: Int, fraction: Float): Int {
+    val f = fraction.coerceIn(0f, 1f)
+    if (f <= 0f) return from
+    if (f >= 1f) return to
+    val a = (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * f).toInt()
+    val r = (Color.red(from) + (Color.red(to) - Color.red(from)) * f).toInt()
+    val g = (Color.green(from) + (Color.green(to) - Color.green(from)) * f).toInt()
+    val b = (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * f).toInt()
+    return Color.argb(a, r, g, b)
+}
+
+class TileTextDrawer(private val fonts: MetroFonts) {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    val path = Path()
+    val rect = RectF()
+    private val fontScale = fonts.scaledDensity / fonts.density
+
+    private var cachedNoteKey: String = ""
+    private var cachedNoteBody: String = ""
+    private var cachedNoteWidth: Int = 0
+    private var cachedNoteLayout: StaticLayout? = null
+
+    private var cachedMusicKey: String = ""
+    private var cachedMusicWidth: Int = 0
+    private var cachedMusicLayout: StaticLayout? = null
+
+    private var cachedClockCx = -1f
+    private var cachedClockCy = -1f
+    private var cachedClockSize = -1f
+    private val clockTickCoords = FloatArray(48)
+    private val clockTickWide = BooleanArray(12)
+
+    private var cachedCalDate: LocalDate? = null
+    private var cachedCalDay: String = ""
+    private var cachedCalDayLower: String = ""
+    private var cachedCalNum: String = ""
+
+    private var cachedAlarmMs: Long = -1L
+    private var cachedAlarm24: Boolean = false
+    private var cachedAlarmTime: String = ""
+    private var cachedAlarmDay: String = ""
+
+    private val tz = java.util.TimeZone.getDefault()
+
+    fun spPx(pxBase: Float): Float = pxBase * fontScale
+
+    fun drawEllipsized(canvas: Canvas, text: String, x: Float, baselineY: Float, maxW: Float) {
+        if (maxW <= 0f || text.isEmpty()) return
+        val clipped = TextUtils.ellipsize(text, textPaint, maxW, TextUtils.TruncateAt.END)
+        canvas.drawText(clipped, 0, clipped.length, x, baselineY, textPaint)
+    }
+
+    fun drawClockFace(canvas: Canvas, cx: Float, cy: Float, size: Float, nowMs: Long) {
+        val localSec = ((nowMs + tz.getOffset(nowMs)) / 1000L)
+        val daySec = ((localSec % 86400L) + 86400L) % 86400L
+        val sec = (daySec % 60L).toInt()
+        val minInt = ((daySec / 60L) % 60L).toInt()
+        val hrInt = ((daySec / 3600L) % 12L).toInt()
+
+        val r = size / 2f
+        val ring = r * 0.07f
+        if (cachedClockCx != cx || cachedClockCy != cy || cachedClockSize != size) {
+            cachedClockCx = cx
+            cachedClockCy = cy
+            cachedClockSize = size
+            for (i in 0 until 12) {
+                val a = i * PI / 6.0
+                val sa = sin(a).toFloat()
+                val ca = cos(a).toFloat()
+                val major = i % 3 == 0
+                val inner = if (major) r * 0.70f else r * 0.76f
+                val outer = r * 0.82f
+                val idx = i * 4
+                clockTickCoords[idx] = cx + sa * inner
+                clockTickCoords[idx + 1] = cy - ca * inner
+                clockTickCoords[idx + 2] = cx + sa * outer
+                clockTickCoords[idx + 3] = cy - ca * outer
+                clockTickWide[i] = major
+            }
+        }
+        paint.reset()
+        paint.isAntiAlias = true
+        paint.color = Color.WHITE
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = ring
+        canvas.drawCircle(cx, cy, r - ring / 2f, paint)
+        paint.strokeCap = Paint.Cap.BUTT
+        for (i in 0 until 12) {
+            val idx = i * 4
+            paint.strokeWidth = if (clockTickWide[i]) ring * 0.8f else ring * 0.45f
+            canvas.drawLine(clockTickCoords[idx], clockTickCoords[idx + 1], clockTickCoords[idx + 2], clockTickCoords[idx + 3], paint)
+        }
+        paint.strokeCap = Paint.Cap.SQUARE
+        fun hand(turns: Double, length: Float, width: Float, color: Int) {
+            val a = turns * 2.0 * PI
+            val sa = sin(a).toFloat()
+            val ca = cos(a).toFloat()
+            paint.color = color
+            paint.strokeWidth = width
+            canvas.drawLine(
+                cx - sa * length * 0.18f,
+                cy + ca * length * 0.18f,
+                cx + sa * length,
+                cy - ca * length,
+                paint
+            )
+        }
+        val min = minInt + sec / 60.0
+        val hr = hrInt + min / 60.0
+        hand(hr / 12.0, r * 0.45f, ring * 1.1f, Color.WHITE)
+        hand(min / 60.0, r * 0.64f, ring * 0.8f, Color.WHITE)
+        hand(sec / 60.0, r * 0.70f, ring * 0.35f, WHITE_70)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, ring * 0.9f, paint)
+    }
+
+    fun drawCalendarFace(canvas: Canvas, size: TileSize, w: Float, h: Float, today: LocalDate) {
+        if (cachedCalDate != today) {
+            cachedCalDate = today
+            cachedCalDay = today.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+            cachedCalDayLower = cachedCalDay.lowercase(Locale.getDefault())
+            cachedCalNum = today.dayOfMonth.toString()
+        }
+        val day = cachedCalDay
+        val num = cachedCalNum
+        val medium = if (size == TileSize.WIDE) w / 2f else w
+        if (size == TileSize.SMALL) {
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(w * 0.13f)
+            textPaint.letterSpacing = 0f
+            val dayFm = textPaint.fontMetrics
+            val dayH = dayFm.descent - dayFm.ascent
+            val dayText = cachedCalDayLower
+            val dayW = textPaint.measureText(dayText)
+
+            textPaint.typeface = fonts.light
+            textPaint.textSize = spPx(w * 0.42f)
+            val numFm = textPaint.fontMetrics
+            val numH = numFm.descent - numFm.ascent
+            val numW = textPaint.measureText(num)
+
+            val totalH = dayH + numH * 0.82f
+            val top = (h - totalH) / 2f
+
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(w * 0.13f)
+            textPaint.color = WHITE_70
+            canvas.drawText(dayText, (w - dayW) / 2f, top - dayFm.ascent, textPaint)
+
+            textPaint.typeface = fonts.light
+            textPaint.textSize = spPx(w * 0.42f)
+            textPaint.color = Color.WHITE
+            canvas.drawText(num, (w - numW) / 2f, top + dayH - numFm.ascent - numH * 0.12f, textPaint)
+            return
+        }
+
+        textPaint.typeface = fonts.light
+        textPaint.textSize = spPx(medium * 0.36f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = Color.WHITE
+        val numW = textPaint.measureText(num)
+        val numFm = textPaint.fontMetrics
+        val endX = w - medium * 0.065f
+        val baseY = h - medium * 0.02f - numFm.descent
+        canvas.drawText(num, endX - numW, baseY, textPaint)
+
+        textPaint.typeface = fonts.regular
+        textPaint.textSize = spPx(medium * 0.12f)
+        textPaint.color = Color.WHITE
+        val dayW = textPaint.measureText(day)
+        val dayFm = textPaint.fontMetrics
+        canvas.drawText(day, endX - numW - medium * 0.04f - dayW, h - medium * 0.08f - dayFm.descent, textPaint)
+    }
+
+    fun drawTileCaption(canvas: Canvas, text: String, medium: Float, w: Float, h: Float, color: Int, extraRightPad: Float = 0f) {
+        val pad = medium * 0.065f
+        textPaint.typeface = fonts.regular
+        textPaint.textSize = spPx(medium * 0.092f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = color
+        val fm = textPaint.fontMetrics
+        val maxW = w - pad - (if (extraRightPad > 0f) extraRightPad else pad)
+        drawEllipsized(canvas, text, pad, h - medium * 0.05f - fm.descent, maxW)
+    }
+
+    fun drawWidgetTile(
+        context: Context,
+        canvas: Canvas,
+        kind: WidgetKind,
+        size: TileSize,
+        w: Float,
+        h: Float,
+        metro: Metro,
+        data: WidgetData,
+        note: WriteNote?,
+        noteCount: Int,
+        torchBlend: Float,
+        wavePhase: Float = 0f
+    ) {
+        val medium = if (size == TileSize.WIDE) w / 2f else w
+        val bg = if (kind == WidgetKind.TORCH) blendArgb(metro.accent, Color.WHITE, torchBlend) else metro.accent
+        val fg = if (kind == WidgetKind.TORCH && data.torchOn) metro.accent else Color.WHITE
+        paint.reset()
+        paint.style = Paint.Style.FILL
+        paint.color = bg
+        canvas.drawRect(0f, 0f, w, h, paint)
+
+        when (kind) {
+            WidgetKind.WELLBEING -> drawWellbeingFace(canvas, size, medium, w, h, data)
+            WidgetKind.NOTES -> drawNotesFace(canvas, size, medium, w, h, note, noteCount)
+            WidgetKind.MUSIC -> drawMusicFace(canvas, size, medium, w, h, data, wavePhase)
+            WidgetKind.ALARM -> drawAlarmFace(context, canvas, size, medium, w, h, data)
+            WidgetKind.TORCH -> {
+                val gs = if (size == TileSize.SMALL) w * 0.42f else medium * 0.34f
+                canvas.drawGlyph(Glyph.TORCH, (w - gs) / 2f, (h - gs) / 2f, gs, fg, 0.08f, paint, path)
+            }
+        }
+        if (size != TileSize.SMALL && kind != WidgetKind.WELLBEING) {
+            drawTileCaption(canvas, kind.title, medium, w, h, fg)
+        }
+    }
+
+    private fun drawWellbeingFace(canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float, data: WidgetData) {
+        val pad = medium * 0.065f
+        val total = if (data.screenTimeMs >= 0) compactDuration(data.screenTimeMs) else "–"
+        if (size == TileSize.SMALL) {
+            if (data.screenTimeMs >= 0) {
+                textPaint.typeface = fonts.light
+                textPaint.textSize = spPx(medium * 0.2f)
+                textPaint.letterSpacing = 0f
+                textPaint.color = Color.WHITE
+                val tw = textPaint.measureText(total)
+                val fm = textPaint.fontMetrics
+                canvas.drawText(total, (w - tw) / 2f, h / 2f - (fm.ascent + fm.descent) / 2f, textPaint)
+            } else {
+                val gs = medium * 0.42f
+                canvas.drawGlyph(Glyph.HOURGLASS, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+            }
+            return
+        }
+        val colW = if (size == TileSize.WIDE && data.topApps.isNotEmpty()) (w - pad * 2f) / 2f else (w - pad * 2f)
+        textPaint.typeface = fonts.regular
+        textPaint.textSize = spPx(medium * 0.092f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = Color.WHITE
+        val subFm = textPaint.fontMetrics
+        val subBaseY = h - pad - medium * 0.02f - subFm.descent
+        drawEllipsized(canvas, "screen time today", pad, subBaseY, colW)
+
+        textPaint.typeface = fonts.light
+        textPaint.textSize = spPx(medium * if (data.usageAllowed) 0.25f else 0.12f)
+        textPaint.letterSpacing = -1f / 56f
+        textPaint.color = Color.WHITE
+        val bigFm = textPaint.fontMetrics
+        val bigBaseY = subBaseY + subFm.ascent - bigFm.descent - medium * 0.015f
+        val mainText = if (data.usageAllowed) total else "tap to allow"
+        drawEllipsized(canvas, mainText, pad, bigBaseY, colW)
+        textPaint.letterSpacing = 0f
+
+        if (size == TileSize.WIDE && data.topApps.isNotEmpty()) {
+            val rightStart = pad + colW
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(medium * 0.085f)
+            val fm = textPaint.fontMetrics
+            val lineH = (fm.descent - fm.ascent) + fonts.dp(2f)
+            var baseY = h - pad - fm.descent
+            for (i in data.topApps.lastIndex downTo 0) {
+                val line = data.topApps[i]
+                textPaint.color = Color.WHITE
+                val durW = textPaint.measureText(line.duration)
+                canvas.drawText(line.duration, w - pad - durW, baseY, textPaint)
+                textPaint.color = WHITE_70
+                val label = line.label.lowercase(Locale.getDefault())
+                drawEllipsized(canvas, label, rightStart, baseY, colW - durW - fonts.dp(4f))
+                baseY -= lineH
+            }
+        }
+    }
+
+    private fun drawNotesFace(canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float, note: WriteNote?, count: Int) {
+        val pad = medium * 0.065f
+        if (size == TileSize.SMALL || note == null || note.content.isBlank()) {
+            val gs = if (size == TileSize.SMALL) medium * 0.42f else medium * 0.3f
+            if (size == TileSize.SMALL) {
+                canvas.drawGlyph(Glyph.NOTE, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+            } else {
+                textPaint.typeface = fonts.regular
+                textPaint.textSize = spPx(medium * 0.08f)
+                textPaint.letterSpacing = 0f
+                textPaint.color = WHITE_70
+                val fm = textPaint.fontMetrics
+                val txtH = fm.descent - fm.ascent
+                val gap = medium * 0.04f
+                val totalH = gs + gap + txtH
+                val top = (h - totalH) / 2f
+                canvas.drawGlyph(Glyph.NOTE, (w - gs) / 2f, top, gs, Color.WHITE, 0.08f, paint, path)
+                val hint = "swipe to write"
+                val tw = textPaint.measureText(hint)
+                canvas.drawText(hint, (w - tw) / 2f, top + gs + gap - fm.ascent, textPaint)
+            }
+            return
+        }
+
+        val innerW = w - pad * 2f
+        var countW = 0f
+        if (count > 1) {
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(medium * 0.09f)
+            textPaint.letterSpacing = 0f
+            textPaint.color = WHITE_70
+            val cs = count.toString()
+            countW = textPaint.measureText(cs) + medium * 0.05f
+            val cfm = textPaint.fontMetrics
+            canvas.drawText(cs, w - pad - textPaint.measureText(cs), pad - cfm.ascent, textPaint)
+        }
+
+        textPaint.typeface = fonts.semibold
+        textPaint.textSize = spPx(medium * 0.1f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = Color.WHITE
+        val tfm = textPaint.fontMetrics
+        drawEllipsized(canvas, note.title, pad, pad - tfm.ascent, innerW - countW)
+
+        val noteStamp = "${note.id}:${note.updatedAtMs}"
+        val body = if (cachedNoteKey.startsWith(noteStamp)) {
+            cachedNoteBody
+        } else {
+            note.content.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.drop(1).joinToString("\n").also {
+                cachedNoteBody = it
+            }
+        }
+        if (body.isNotEmpty()) {
+            val bodyTop = pad + (tfm.descent - tfm.ascent) + medium * 0.02f
+            val availH = h - medium * 0.2f - bodyTop
+            if (availH > 0f) {
+                textPaint.typeface = fonts.regular
+                textPaint.textSize = spPx(medium * 0.085f)
+                textPaint.color = WHITE_70
+                val lineH = spPx(medium * 0.11f)
+                val maxLines = (availH / lineH).toInt().coerceAtLeast(1)
+                val wInt = innerW.toInt().coerceAtLeast(1)
+                val key = "$noteStamp:$maxLines:${textPaint.textSize.toInt()}"
+                val layout = if (cachedNoteKey == key && cachedNoteWidth == wInt && cachedNoteLayout != null) {
+                    cachedNoteLayout!!
+                } else {
+                    StaticLayout.Builder.obtain(body, 0, body.length, textPaint, wInt)
+                        .setMaxLines(maxLines)
+                        .setEllipsize(TextUtils.TruncateAt.END)
+                        .setIncludePad(false)
+                        .build().also {
+                            cachedNoteKey = key
+                            cachedNoteWidth = wInt
+                            cachedNoteLayout = it
+                        }
+                }
+                canvas.save()
+                canvas.translate(pad, bodyTop)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+        }
+    }
+
+    private fun drawMusicWaves(canvas: Canvas, w: Float, h: Float, phase: Float, playing: Boolean) {
+        val steps = 28
+        val dx = w / steps.toFloat()
+        val ampScale = if (playing) 1f else 0.28f
+
+        fun drawWaveLayer(baseFrac: Float, ampFrac: Float, freq1: Float, freq2: Float, phaseMul: Float, phaseOff: Float, fillAlpha: Int, strokeAlpha: Int) {
+            val baseY = h * baseFrac
+            val amp = h * ampFrac * ampScale
+            path.rewind()
+            path.moveTo(0f, h)
+            var firstY = baseY
+            for (i in 0..steps) {
+                val x = i * dx
+                val u = i.toFloat() / steps.toFloat()
+                val env = sin(u * PI).toFloat() * 0.55f + 0.45f
+                val w1 = sin((u * freq1 * 2.0 * PI) + phase * phaseMul + phaseOff).toFloat()
+                val w2 = sin((u * freq2 * 2.0 * PI) - phase * (phaseMul * 1.45f) + phaseOff * 1.7f).toFloat() * 0.52f
+                val w3 = sin((u * (freq1 + freq2) * 2.0 * PI) + phase * (phaseMul * 2.1f)).toFloat() * 0.24f
+                val y = (baseY + (w1 + w2 + w3) * amp * env).coerceIn(h * 0.22f, h)
+                if (i == 0) {
+                    firstY = y
+                    path.lineTo(0f, y)
+                } else {
+                    path.lineTo(x, y)
+                }
+            }
+            path.lineTo(w, h)
+            path.close()
+            paint.reset()
+            paint.isAntiAlias = true
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(fillAlpha, 255, 255, 255)
+            canvas.drawPath(path, paint)
+
+            if (strokeAlpha > 0) {
+                path.rewind()
+                path.moveTo(0f, firstY)
+                for (i in 1..steps) {
+                    val x = i * dx
+                    val u = i.toFloat() / steps.toFloat()
+                    val env = sin(u * PI).toFloat() * 0.55f + 0.45f
+                    val w1 = sin((u * freq1 * 2.0 * PI) + phase * phaseMul + phaseOff).toFloat()
+                    val w2 = sin((u * freq2 * 2.0 * PI) - phase * (phaseMul * 1.45f) + phaseOff * 1.7f).toFloat() * 0.52f
+                    val w3 = sin((u * (freq1 + freq2) * 2.0 * PI) + phase * (phaseMul * 2.1f)).toFloat() * 0.24f
+                    val y = (baseY + (w1 + w2 + w3) * amp * env).coerceIn(h * 0.22f, h)
+                    path.lineTo(x, y)
+                }
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = fonts.dp(1.5f)
+                paint.color = Color.argb(strokeAlpha, 255, 255, 255)
+                canvas.drawPath(path, paint)
+            }
+        }
+
+        drawWaveLayer(0.66f, 0.085f, 1.4f, 2.7f, 1.0f, 0f, 32, 64)
+        drawWaveLayer(0.76f, 0.070f, 2.1f, 3.6f, -1.25f, 1.9f, 26, 44)
+    }
+
+    private fun drawMusicFace(canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float, data: WidgetData, wavePhase: Float) {
+        val m = data.music
+        val pad = medium * 0.065f
+        val hasTrack = m.title.isNotBlank()
+        if (hasTrack) {
+            drawMusicWaves(canvas, w, h, wavePhase, m.isPlaying)
+        }
+        if (size == TileSize.SMALL || !hasTrack) {
+            val g = if (hasTrack) (if (m.isPlaying) Glyph.PAUSE else Glyph.PLAY) else Glyph.MUSIC
+            val gs = if (size == TileSize.SMALL) medium * 0.4f else medium * 0.3f
+            if (size != TileSize.SMALL && !m.hasPermission) {
+                textPaint.typeface = fonts.regular
+                textPaint.textSize = spPx(medium * 0.08f)
+                textPaint.letterSpacing = 0f
+                textPaint.color = WHITE_70
+                val fm = textPaint.fontMetrics
+                val txtH = fm.descent - fm.ascent
+                val gap = medium * 0.04f
+                val top = (h - (gs + gap + txtH)) / 2f
+                canvas.drawGlyph(g, (w - gs) / 2f, top, gs, Color.WHITE, 0.08f, paint, path)
+                val hint = "tap to allow"
+                canvas.drawText(hint, (w - textPaint.measureText(hint)) / 2f, top + gs + gap - fm.ascent, textPaint)
+            } else {
+                canvas.drawGlyph(g, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+            }
+            return
+        }
+
+        val textMaxW = (w - pad * 2f - medium * 0.06f).toInt().coerceAtLeast(1)
+        textPaint.typeface = fonts.semilight
+        textPaint.textSize = spPx(medium * 0.12f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = Color.WHITE
+        val key = "${m.title}:${textPaint.textSize.toInt()}"
+        val layout = if (cachedMusicKey == key && cachedMusicWidth == textMaxW && cachedMusicLayout != null) {
+            cachedMusicLayout!!
+        } else {
+            StaticLayout.Builder.obtain(m.title, 0, m.title.length, textPaint, textMaxW)
+                .setMaxLines(2)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setIncludePad(false)
+                .build().also {
+                    cachedMusicKey = key
+                    cachedMusicWidth = textMaxW
+                    cachedMusicLayout = it
+                }
+        }
+        canvas.save()
+        canvas.translate(pad, pad)
+        layout.draw(canvas)
+        canvas.restore()
+
+        if (m.artist.isNotBlank()) {
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(medium * 0.088f)
+            textPaint.color = WHITE_70
+            val fm = textPaint.fontMetrics
+            val artistY = pad + layout.height + medium * 0.02f - fm.ascent
+            drawEllipsized(canvas, m.artist, pad, artistY, textMaxW.toFloat())
+        }
+
+        val playGlyph = if (m.isPlaying) Glyph.PAUSE else Glyph.PLAY
+        if (size == TileSize.WIDE) {
+            val gs = medium * 0.155f
+            val step = medium * 0.24f
+            val baseX = w - pad - gs - step * 2f
+            val topY = h - pad - gs
+            canvas.drawGlyph(Glyph.PREV, baseX, topY, gs, Color.WHITE, 0.075f, paint, path)
+            canvas.drawGlyph(playGlyph, baseX + step, topY, gs, Color.WHITE, 0.075f, paint, path)
+            canvas.drawGlyph(Glyph.NEXT, baseX + step * 2f, topY, gs, Color.WHITE, 0.075f, paint, path)
+        } else {
+            val gs = medium * 0.15f
+            val topY = h - medium * 0.36f
+            val slotW = (w - pad * 2f) / 3f
+            canvas.drawGlyph(Glyph.PREV, pad + (slotW - gs) / 2f, topY, gs, Color.WHITE, 0.075f, paint, path)
+            canvas.drawGlyph(playGlyph, pad + slotW + (slotW - gs) / 2f, topY, gs, Color.WHITE, 0.075f, paint, path)
+            canvas.drawGlyph(Glyph.NEXT, pad + slotW * 2f + (slotW - gs) / 2f, topY, gs, Color.WHITE, 0.075f, paint, path)
+        }
+    }
+
+    private fun drawAlarmFace(context: Context, canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float, data: WidgetData) {
+        val next = data.nextAlarmMs
+        if (next <= 0L) {
+            val gs = if (size == TileSize.SMALL) w * 0.42f else medium * 0.3f
+            if (size == TileSize.SMALL) {
+                canvas.drawGlyph(Glyph.ALARM, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+            } else {
+                textPaint.typeface = fonts.regular
+                textPaint.textSize = spPx(medium * 0.08f)
+                textPaint.letterSpacing = 0f
+                textPaint.color = WHITE_70
+                val fm = textPaint.fontMetrics
+                val gap = medium * 0.04f
+                val top = (h - (gs + gap + (fm.descent - fm.ascent))) / 2f
+                canvas.drawGlyph(Glyph.ALARM, (w - gs) / 2f, top, gs, Color.WHITE, 0.08f, paint, path)
+                val hint = "no alarm"
+                canvas.drawText(hint, (w - textPaint.measureText(hint)) / 2f, top + gs + gap - fm.ascent, textPaint)
+            }
+            return
+        }
+
+        val h24 = DateFormat.is24HourFormat(context)
+        if (cachedAlarmMs != next || cachedAlarm24 != h24) {
+            cachedAlarmMs = next
+            cachedAlarm24 = h24
+            val at = LocalDateTime.ofInstant(Instant.ofEpochMilli(next), ZoneId.systemDefault())
+            cachedAlarmTime = if (h24) "%d:%02d".format(at.hour, at.minute) else "%d:%02d".format((at.hour + 11) % 12 + 1, at.minute)
+            cachedAlarmDay = at.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).lowercase(Locale.getDefault())
+        }
+        val time = cachedAlarmTime
+        val day = cachedAlarmDay
+        val scale = if (size == TileSize.SMALL) w else medium
+        val pad = scale * 0.065f
+
+        if (size == TileSize.SMALL) {
+            textPaint.typeface = fonts.light
+            textPaint.textSize = spPx(scale * 0.26f)
+            textPaint.letterSpacing = -1f / 56f
+            val tfm = textPaint.fontMetrics
+            val th = tfm.descent - tfm.ascent
+            val tw = textPaint.measureText(time)
+
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(scale * 0.13f)
+            textPaint.letterSpacing = 0f
+            val dfm = textPaint.fontMetrics
+            val dh = dfm.descent - dfm.ascent
+            val dw = textPaint.measureText(day)
+
+            val top = (h - (th + dh)) / 2f
+            textPaint.typeface = fonts.light
+            textPaint.textSize = spPx(scale * 0.26f)
+            textPaint.letterSpacing = -1f / 56f
+            textPaint.color = Color.WHITE
+            canvas.drawText(time, (w - tw) / 2f, top - tfm.ascent, textPaint)
+
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(scale * 0.13f)
+            textPaint.letterSpacing = 0f
+            textPaint.color = WHITE_70
+            canvas.drawText(day, (w - dw) / 2f, top + th - dfm.ascent, textPaint)
+            return
+        }
+
+        val gs = medium * 0.17f
+        canvas.drawGlyph(Glyph.ALARM, pad, pad, gs, Color.WHITE, 0.09f, paint, path)
+        textPaint.typeface = fonts.light
+        textPaint.textSize = spPx(scale * 0.25f)
+        textPaint.letterSpacing = -1f / 56f
+        textPaint.color = Color.WHITE
+        val tfm = textPaint.fontMetrics
+        val timeY = pad + gs - tfm.ascent
+        drawEllipsized(canvas, time, pad, timeY, w - pad * 2f)
+
+        textPaint.typeface = fonts.regular
+        textPaint.textSize = spPx(scale * 0.09f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = WHITE_70
+        val dfm = textPaint.fontMetrics
+        drawEllipsized(canvas, day, pad, timeY + tfm.descent - dfm.ascent, w - pad * 2f)
+    }
+}
+
+class WidgetPickerView(
+    context: Context,
+    private val fonts: MetroFonts,
+    private var metro: Metro,
+    private var pinned: Set<String>,
+    private val topInsetPx: Int,
+    private val bottomInsetPx: Int,
+    private val onPick: (WidgetKind) -> Unit
+) : FrameLayout(context) {
+
+    private val subViews = HashMap<WidgetKind, TextView>()
+    private val rowsContainer: LinearLayout
+
+    init {
+        setBackgroundColor(metro.bg)
+        isClickable = true
+        val screenW = resources.displayMetrics.widthPixels
+        val side = (screenW * 0.05f).toInt()
+        val tile = (screenW * 0.2f).toInt()
+
+        val scroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+        }
+        rowsContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, bottomInsetPx + side * 2)
+        }
+
+        rowsContainer.addView(TextView(context).apply {
+            text = "ADD A TILE"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.fg)
+        })
+        rowsContainer.addView(TextView(context).apply {
+            text = "widgets"
+            typeface = fonts.light
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f)
+            letterSpacing = -1f / 56f
+            setTextColor(metro.fg)
+            translationX = -fonts.dp(2f)
+            setPadding(0, fonts.dpi(2f), 0, side)
+            includeFontPadding = false
+        })
+
+        for (kind in WidgetKind.entries) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, fonts.dpi(8f), 0, fonts.dpi(8f))
+                isClickable = true
+                attachTilt()
+                setOnClickListener { onPick(kind) }
+            }
+            val sq = FrameLayout(context).apply {
+                setBackgroundColor(metro.accent)
+            }
+            val iconSz = (tile * 0.46f).toInt()
+            sq.addView(
+                GlyphView(context, glyphFor(kind), Color.WHITE, 0.08f),
+                LayoutParams(iconSz, iconSz, Gravity.CENTER)
+            )
+            row.addView(sq, LinearLayout.LayoutParams(tile, tile))
+
+            val col = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(side, 0, 0, 0)
+            }
+            col.addView(TextView(context).apply {
+                text = kind.title
+                typeface = fonts.semilight
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                setTextColor(metro.fg)
+                includeFontPadding = false
+            })
+            val sub = TextView(context).apply {
+                typeface = fonts.regular
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                includeFontPadding = false
+            }
+            subViews[kind] = sub
+            col.addView(sub)
+            row.addView(col, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            rowsContainer.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+
+        scroll.addView(rowsContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        updatePinned(pinned)
+    }
+
+    fun updatePinned(next: Set<String>) {
+        pinned = next
+        for (kind in WidgetKind.entries) {
+            val on = kind.key in pinned
+            subViews[kind]?.apply {
+                text = if (on) "on start · tap to remove" else kind.blurb
+                setTextColor(if (on) metro.accent else metro.subtle)
+            }
+        }
+    }
+}

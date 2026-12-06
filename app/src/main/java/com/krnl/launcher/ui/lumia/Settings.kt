@@ -1,182 +1,357 @@
 package com.krnl.launcher.ui.lumia
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import com.krnl.launcher.data.repository.StartPrefs
 
-@Composable
-fun SettingsScreen(
-    prefs: StartPrefs,
-    topInset: Dp,
-    bottomInset: Dp,
-    picking: Boolean,
-    onPicking: (Boolean) -> Unit,
-    onAccent: (String) -> Unit,
-    onLight: (Boolean) -> Unit,
-    onMoreTiles: (Boolean) -> Unit,
-    onHaptics: (Boolean) -> Unit,
-    onAppColors: (Boolean) -> Unit,
-    onDefaultHome: () -> Unit
-) {
-    val metro = LocalMetro.current
-    BoxWithConstraints(Modifier.fillMaxSize().background(metro.bg).pointerInput(Unit) { detectTapGestures { } }) {
-        val side = maxWidth * 0.05f
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = side, end = side, top = topInset + side * 0.8f, bottom = bottomInset + side * 2)
-        ) {
-            BasicText("SETTINGS", style = MetroType.AppHeader.copy(color = metro.fg))
-            BasicText("start+theme", style = MetroType.PageTitle.copy(color = metro.fg), modifier = Modifier.offset(x = (-2).dp).padding(top = 2.dp, bottom = side))
+class SettingsOverlayView(
+    context: Context,
+    private val fonts: MetroFonts,
+    private var metro: Metro,
+    private var prefs: StartPrefs,
+    private val topInsetPx: Int,
+    private val bottomInsetPx: Int,
+    private val onPicking: (Boolean) -> Unit,
+    private val onAccent: (String) -> Unit,
+    private val onLight: (Boolean) -> Unit,
+    private val onMoreTiles: (Boolean) -> Unit,
+    private val onHaptics: (Boolean) -> Unit,
+    private val onAppColors: (Boolean) -> Unit,
+    private val onDefaultHome: () -> Unit
+) : FrameLayout(context) {
 
-            Item("background", if (prefs.light) "light" else "dark", accentSub = false) { onLight(!prefs.light) }
-            Item("accent colour", prefs.accent, accentSub = true) { onPicking(true) }
-            Toggle("app colours", "let apps paint their tiles in their own colour", prefs.appColors) { onAppColors(it) }
-            Toggle("show more tiles", "fit three medium tiles across Start", prefs.moreTiles) { onMoreTiles(it) }
-            Toggle("vibrate on touch", "a short tick when tiles are pressed", prefs.haptics) { onHaptics(it) }
-            Item("default home", "make krnl your start screen", accentSub = false) { onDefaultHome() }
-            Spacer(Modifier.height(side))
-            BasicText(
-                "Selawik font © Microsoft, SIL Open Font License 1.1",
-                style = MetroType.ListSub.copy(color = metro.subtle)
-            )
+    private var picking = false
+    private var bgSub: TextView? = null
+    private var accentSub: TextView? = null
+    private var appColorsState: TextView? = null
+    private var appColorsSwitch: MetroSwitchView? = null
+    private var moreTilesState: TextView? = null
+    private var moreTilesSwitch: MetroSwitchView? = null
+    private var hapticsState: TextView? = null
+    private var hapticsSwitch: MetroSwitchView? = null
+    private var pickerView: FrameLayout? = null
+    private val mainScroll: ScrollView
+
+    init {
+        setBackgroundColor(metro.bg)
+        isClickable = true
+        mainScroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
         }
+        addView(mainScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        buildMainContent()
+    }
 
-        AnimatedVisibility(
-            visible = picking,
-            enter = fadeIn(tween(120)) + slideInVertically(tween(300, easing = MetroEase)) { it / 6 },
-            exit = fadeOut(tween(120))
-        ) {
-            AccentPicker(prefs.accent, topInset, bottomInset, onPick = {
-                onAccent(it)
-                onPicking(false)
-            })
+    fun update(nextPrefs: StartPrefs, nextMetro: Metro, nextPicking: Boolean) {
+        val themeChanged = nextMetro.light != metro.light || nextMetro.accent != metro.accent
+        prefs = nextPrefs
+        metro = nextMetro
+        setBackgroundColor(metro.bg)
+        if (themeChanged) {
+            buildMainContent()
+        } else {
+            syncValues()
         }
-    }
-}
-
-@Composable
-private fun Item(title: String, sub: String, accentSub: Boolean, onTap: () -> Unit) {
-    val metro = LocalMetro.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .tilt()
-            .pointerInput(title) { detectTapGestures { onTap() } }
-            .padding(vertical = 10.dp)
-    ) {
-        BasicText(title, style = MetroType.ListTitle.copy(color = metro.fg))
-        BasicText(sub, style = MetroType.ListSub.copy(color = if (accentSub) metro.accent else metro.subtle))
-    }
-}
-
-@Composable
-private fun Toggle(title: String, sub: String, on: Boolean, onChange: (Boolean) -> Unit) {
-    val metro = LocalMetro.current
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .pointerInput(title, on) { detectTapGestures { onChange(!on) } }
-            .padding(vertical = 10.dp)
-    ) {
-        BasicText(title, style = MetroType.ListTitle.copy(color = metro.fg))
-        BasicText(sub, style = MetroType.ListSub.copy(color = metro.subtle))
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicText(if (on) "On" else "Off", style = MetroType.ListTitle.copy(color = metro.fg), modifier = Modifier.weight(1f))
-            MetroSwitch(on)
+        if (nextPicking != picking) {
+            picking = nextPicking
+            if (picking) showPicker() else hidePicker()
         }
     }
-}
 
-@Composable
-private fun MetroSwitch(on: Boolean) {
-    val metro = LocalMetro.current
-    val thumb by animateDpAsState(if (on) 52.dp else 0.dp, tween(160, easing = MetroEase), label = "t")
-    Box(
-        Modifier
-            .size(width = 72.dp, height = 30.dp)
-            .border(2.dp, metro.fg)
-            .padding(4.dp)
-    ) {
-        Box(Modifier.fillMaxSize().background(if (on) metro.accent else Color.Transparent))
-        Box(
-            Modifier
-                .offset(x = thumb - 4.dp, y = (-4).dp)
-                .size(width = 16.dp, height = 30.dp)
-                .background(metro.fg)
-        )
+    private fun buildMainContent() {
+        mainScroll.removeAllViews()
+        val screenW = resources.displayMetrics.widthPixels
+        val side = (screenW * 0.05f).toInt()
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(side, topInsetPx + (side * 0.8f).toInt(), side, bottomInsetPx + side * 2)
+        }
+
+        col.addView(TextView(context).apply {
+            text = "SETTINGS"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.fg)
+        })
+        col.addView(TextView(context).apply {
+            text = "start+theme"
+            typeface = fonts.light
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 56f)
+            letterSpacing = -1f / 56f
+            setTextColor(metro.fg)
+            translationX = -fonts.dp(2f)
+            setPadding(0, fonts.dpi(2f), 0, side)
+            includeFontPadding = false
+        })
+
+        bgSub = addItem(col, "background", if (prefs.light) "light" else "dark", false) { onLight(!prefs.light) }
+        accentSub = addItem(col, "accent colour", prefs.accent, true) { onPicking(true) }
+
+        val (acLabel, acSw) = addToggle(col, "app colours", "let apps paint their tiles in their own colour", prefs.appColors) {
+            onAppColors(!prefs.appColors)
+        }
+        appColorsState = acLabel; appColorsSwitch = acSw
+
+        val (mtLabel, mtSw) = addToggle(col, "show more tiles", "fit three medium tiles across Start", prefs.moreTiles) {
+            onMoreTiles(!prefs.moreTiles)
+        }
+        moreTilesState = mtLabel; moreTilesSwitch = mtSw
+
+        val (hpLabel, hpSw) = addToggle(col, "vibrate on touch", "a short tick when tiles are pressed", prefs.haptics) {
+            onHaptics(!prefs.haptics)
+        }
+        hapticsState = hpLabel; hapticsSwitch = hpSw
+
+        addItem(col, "default home", "make krnl your start screen", false) { onDefaultHome() }
+
+        col.addView(TextView(context).apply {
+            text = "Selawik font © Microsoft, SIL Open Font License 1.1"
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(metro.subtle)
+            setPadding(0, side, 0, 0)
+        })
+
+        mainScroll.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
-}
 
-@Composable
-private fun AccentPicker(current: String, topInset: Dp, bottomInset: Dp, onPick: (String) -> Unit) {
-    val metro = LocalMetro.current
-    BoxWithConstraints(Modifier.fillMaxSize().background(metro.bg).pointerInput(Unit) { detectTapGestures { } }) {
-        val side = maxWidth * 0.05f
-        val gap = maxWidth * 0.025f
-        val cell = (maxWidth - side * 2 - gap * 3) / 4
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(start = side, end = side, top = topInset + side, bottom = bottomInset + side)
-        ) {
-            BasicText("ACCENTS", style = MetroType.AppHeader.copy(color = metro.fg))
-            Spacer(Modifier.height(side))
-            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                Accents.chunked(4).forEach { line ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        line.forEach { a ->
-                            Box(
-                                Modifier
-                                    .size(cell)
-                                    .tilt()
-                                    .then(if (a.name == current) Modifier.border(3.dp, metro.fg) else Modifier)
-                                    .padding(if (a.name == current) 5.dp else 0.dp)
-                                    .background(a.color)
-                                    .pointerInput(a.name) { detectTapGestures { onPick(a.name) } }
-                            )
-                        }
+    private fun syncValues() {
+        bgSub?.text = if (prefs.light) "light" else "dark"
+        accentSub?.text = prefs.accent
+        accentSub?.setTextColor(metro.accent)
+        appColorsState?.text = if (prefs.appColors) "On" else "Off"
+        appColorsSwitch?.setChecked(prefs.appColors, animate = true)
+        moreTilesState?.text = if (prefs.moreTiles) "On" else "Off"
+        moreTilesSwitch?.setChecked(prefs.moreTiles, animate = true)
+        hapticsState?.text = if (prefs.haptics) "On" else "Off"
+        hapticsSwitch?.setChecked(prefs.haptics, animate = true)
+    }
+
+    private fun addItem(parent: LinearLayout, title: String, sub: String, accentSub: Boolean, onTap: () -> Unit): TextView {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, fonts.dpi(10f), 0, fonts.dpi(10f))
+            isClickable = true
+            attachTilt()
+            setOnClickListener { onTap() }
+        }
+        box.addView(TextView(context).apply {
+            text = title
+            typeface = fonts.semilight
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextColor(metro.fg)
+            includeFontPadding = false
+        })
+        val subTv = TextView(context).apply {
+            text = sub
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(if (accentSub) metro.accent else metro.subtle)
+            includeFontPadding = false
+        }
+        box.addView(subTv)
+        parent.addView(box, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        return subTv
+    }
+
+    private fun addToggle(
+        parent: LinearLayout,
+        title: String,
+        sub: String,
+        on: Boolean,
+        onToggle: () -> Unit
+    ): Pair<TextView, MetroSwitchView> {
+        val box = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, fonts.dpi(10f), 0, fonts.dpi(10f))
+            isClickable = true
+            setOnClickListener { onToggle() }
+        }
+        box.addView(TextView(context).apply {
+            text = title
+            typeface = fonts.semilight
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextColor(metro.fg)
+            includeFontPadding = false
+        })
+        box.addView(TextView(context).apply {
+            text = sub
+            typeface = fonts.regular
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextColor(metro.subtle)
+            includeFontPadding = false
+        })
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, fonts.dpi(8f), 0, 0)
+        }
+        val stateTv = TextView(context).apply {
+            text = if (on) "On" else "Off"
+            typeface = fonts.semilight
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextColor(metro.fg)
+            includeFontPadding = false
+        }
+        val sw = MetroSwitchView(context, fonts, metro, on)
+        row.addView(stateTv, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(sw, LinearLayout.LayoutParams(fonts.dpi(72f), fonts.dpi(30f)))
+        box.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        parent.addView(box, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        return stateTv to sw
+    }
+
+    private fun showPicker() {
+        pickerView?.let { removeView(it) }
+        val screenW = resources.displayMetrics.widthPixels
+        val side = (screenW * 0.05f).toInt()
+        val gap = (screenW * 0.025f).toInt()
+        val cell = (screenW - side * 2 - gap * 3) / 4
+
+        val wrap = FrameLayout(context).apply {
+            setBackgroundColor(metro.bg)
+            isClickable = true
+            alpha = 0f
+            translationY = resources.displayMetrics.heightPixels / 6f
+        }
+        val scroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = OVER_SCROLL_NEVER
+        }
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(side, topInsetPx + side, side, bottomInsetPx + side)
+        }
+        col.addView(TextView(context).apply {
+            text = "ACCENTS"
+            typeface = fonts.semibold
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(metro.fg)
+            setPadding(0, 0, 0, side)
+        })
+
+        val chunks = Accents.chunked(4)
+        chunks.forEachIndexed { rIdx, line ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            line.forEachIndexed { cIdx, accent ->
+                val selected = accent.name == prefs.accent
+                val swatch = FrameLayout(context).apply {
+                    if (selected) {
+                        setBackgroundColor(metro.fg)
+                        val p = fonts.dpi(3f)
+                        setPadding(p, p, p, p)
+                    }
+                    isClickable = true
+                    attachTilt()
+                    setOnClickListener {
+                        onAccent(accent.name)
+                        onPicking(false)
                     }
                 }
+                if (selected) {
+                    val innerBg = FrameLayout(context).apply {
+                        setBackgroundColor(metro.bg)
+                        val p = fonts.dpi(2f)
+                        setPadding(p, p, p, p)
+                    }
+                    innerBg.addView(View(context).apply { setBackgroundColor(accent.color) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                    swatch.addView(innerBg, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+                } else {
+                    swatch.setBackgroundColor(accent.color)
+                }
+                val lp = LinearLayout.LayoutParams(cell, cell).apply {
+                    if (cIdx > 0) marginStart = gap
+                }
+                row.addView(swatch, lp)
             }
-            Spacer(Modifier.height(side))
-            BasicText(current, style = MetroType.ListTitle.copy(color = metro.fg))
+            val rlp = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                if (rIdx > 0) topMargin = gap
+            }
+            col.addView(row, rlp)
         }
+
+        col.addView(TextView(context).apply {
+            text = prefs.accent
+            typeface = fonts.semilight
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTextColor(metro.fg)
+            setPadding(0, side, 0, 0)
+        })
+
+        scroll.addView(col, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        wrap.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        pickerView = wrap
+        addView(wrap, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        wrap.animate().alpha(1f).translationY(0f).setDuration(300L).setInterpolator(MetroEase).start()
+    }
+
+    private fun hidePicker() {
+        val view = pickerView ?: return
+        pickerView = null
+        view.animate().alpha(0f).setDuration(120L).withEndAction { removeView(view) }.start()
+    }
+}
+
+private class MetroSwitchView(
+    context: Context,
+    private val fonts: MetroFonts,
+    private val metro: Metro,
+    initial: Boolean
+) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var checked = initial
+    private val thumb = FloatAnim(if (initial) 1f else 0f)
+
+    fun setChecked(on: Boolean, animate: Boolean) {
+        if (checked == on) return
+        checked = on
+        if (animate) {
+            thumb.animateTo(if (on) 1f else 0f, 160L, SystemClock.uptimeMillis(), MetroEase)
+        } else {
+            thumb.snap(if (on) 1f else 0f)
+        }
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val nowMs = SystemClock.uptimeMillis()
+        val active = thumb.step(nowMs)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val border = fonts.dp(2f)
+        val pad = fonts.dp(4f)
+
+        if (checked) {
+            paint.style = Paint.Style.FILL
+            paint.color = metro.accent
+            canvas.drawRect(pad, pad, w - pad, h - pad, paint)
+        }
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = border
+        paint.color = metro.fg
+        val half = border / 2f
+        canvas.drawRect(half, half, w - half, h - half, paint)
+
+        val thumbW = fonts.dp(16f)
+        val thumbX = fonts.dp(52f) * thumb.value
+        paint.style = Paint.Style.FILL
+        paint.color = metro.fg
+        canvas.drawRect(thumbX, 0f, thumbX + thumbW, h, paint)
+
+        if (active) postInvalidateOnAnimation()
     }
 }

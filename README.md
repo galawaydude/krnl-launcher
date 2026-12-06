@@ -1,18 +1,22 @@
-# KRNL // Hardware-Minimalist Android Launcher
+# Lumo
 
-**KRNL** is a calm, single-screen, industrial-minimalist Android home screen built natively with **Kotlin + Jetpack Compose**.
+A lightweight, 100% offline **Nokia Lumia–like launcher** for Android, built with pure Android Views and Canvas (zero Compose, zero AndroidX runtime dependencies, ~222 KB signed release APK).
 
-## Design Philosophy
-- **No redundant status bar clutter:** No giant clock or battery repeating what Android already shows. Instead, a clean **Date** header paired with an **Omarchy-inspired live Network Speed (`↓ / ↑`)** readout via local `TrafficStats`.
-- **Signature 2-Square Hardware Deck:**
-  - **Left Square (Living Audio / Focus Deck):** When audio plays (Spotify, YouTube Music, etc.), a 60fps spinning disc & pulsing soundwave ring animates with `‹` `||` `›` controls. When idle, it transforms into a circular **Focus Timer Dial**.
-  - **Right Square (Digital Wellbeing Instrument):** Real daily screen time (`UsageStatsManager`), proportional stacked bar, and top 3 app-wise durations. Tap to open the full app-wise breakdown, Focus Timer, quick notes, and system telemetry.
-- **Cohesive Minimalist App Icons (4×2 Essentials):** Up to 8 core apps on Home rendered in unified monochrome/accent hardware squircles; everything else lives cleanly inside the slide-up App Launcher (`Search apps or =calc`).
-- **10 Matte Colorways (Zero Wallpapers):** `Tokyo Night`, `Braun Stone`, `Obsidian OLED`, `Gruvbox Dark`, `Dracula`, `Catppuccin Mocha`, `Nord Slate`, `Sage Matte`, `Amber Night`, and `Paper Ink`.
-- **Distraction Shield:** Guard any app with a calm breathing countdown before launch, plus automatic unpinned-app shielding during Deep Focus sessions.
-- **100% Offline & Private:** Zero `INTERNET` permission, zero telemetry, zero ads.
+<p align="center">
+  <img src="screenshots/start.png" width="23%" alt="Start screen" />
+  <img src="screenshots/applist.png" width="23%" alt="App list" />
+  <img src="screenshots/jumplist.png" width="23%" alt="A–Z jump list" />
+  <img src="screenshots/settings.png" width="23%" alt="start+theme settings" />
+</p>
+
+## Highlights
+- **Authentic Start grid:** Small, Medium, and Wide tiles with drag-to-reorder, resize, unpin, and 4- or 6-column layouts.
+- **Live tiles & widgets:** Analog Clock, Calendar, Screen Time, Notes (swipe tile to write), Now Playing (live background audio waves, prev/play-pause/next controls, tap to open active player), Alarm, and Torch.
+- **App list & A–Z Jump Grid:** Fast virtualized alphabetical list with fuzzy search and full-screen letter jump overlay.
+- **start+theme:** Dark & light modes, 20 Metro accent colours, optional per-app tile colours, Selawik typography.
+- **Fast & minimal:** Zero `INTERNET` permission, ~222 KB release APK, ~25 MB foreground PSS, ~13 MB background PSS, ~110 ms cold start.
 
 ## Build & Test
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest assembleDebug assembleRelease
 ```

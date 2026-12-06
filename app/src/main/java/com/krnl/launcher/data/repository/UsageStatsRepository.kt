@@ -9,7 +9,6 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
-import androidx.compose.runtime.Immutable
 import com.krnl.launcher.domain.BreakStats
 import com.krnl.launcher.domain.HourlyBuckets
 import com.krnl.launcher.domain.Intervals
@@ -18,7 +17,6 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
 
-@Immutable
 data class AppUsageStat(
     val packageName: String,
     val label: String,
@@ -28,7 +26,6 @@ data class AppUsageStat(
         get() = formatDuration(durationMs)
 }
 
-@Immutable
 data class DigitalWellbeingSnapshot(
     val hasPermission: Boolean = false,
     val totalScreenTimeMs: Long = 0L,

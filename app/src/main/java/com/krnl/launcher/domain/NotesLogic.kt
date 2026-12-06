@@ -1,8 +1,6 @@
 package com.krnl.launcher.domain
 
-import androidx.compose.runtime.Immutable
 
-@Immutable
 data class WriteNote(
     val id: String,
     val content: String,
@@ -23,7 +21,7 @@ data class WriteNote(
 
 object NotesLogic {
 
-    const val MAX_NOTES = 12
+    const val MAX_NOTES = 200
     const val MAX_NOTE_CHARS = 8000
     private const val SEP_REC = "\u001E"
     private const val SEP_FIELD = "\u001F"

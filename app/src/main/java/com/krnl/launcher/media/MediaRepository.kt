@@ -12,12 +12,8 @@ import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
-import androidx.compose.runtime.Immutable
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import com.krnl.launcher.util.StateHolder
 
-@Immutable
 data class MediaPlaybackInfo(
     val hasPermission: Boolean = false,
     val hasActiveSession: Boolean = false,
@@ -37,8 +33,7 @@ class MediaRepository(
         context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
     private val listenerComponent = ComponentName(context, KrnlMediaListenerService::class.java)
 
-    private val _playback = MutableStateFlow(MediaPlaybackInfo())
-    val playback: StateFlow<MediaPlaybackInfo> = _playback.asStateFlow()
+    val playback = StateHolder(MediaPlaybackInfo())
 
     private var activeController: MediaController? = null
     private val watched = LinkedHashMap<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
@@ -76,7 +71,7 @@ class MediaRepository(
                 runCatching { manager?.removeOnActiveSessionsChangedListener(sessionsChangedListener) }
                 sessionsListenerRegistered = false
             }
-            _playback.value = MediaPlaybackInfo(hasPermission = false)
+            playback.value = MediaPlaybackInfo(hasPermission = false)
             return
         }
 
@@ -149,7 +144,7 @@ class MediaRepository(
     private fun emitCurrentState() {
         val controller = activeController
         if (controller == null) {
-            _playback.value = MediaPlaybackInfo(hasPermission = true, hasActiveSession = false)
+            playback.value = MediaPlaybackInfo(hasPermission = true, hasActiveSession = false)
             return
         }
         val meta = runCatching { controller.metadata }.getOrNull()
@@ -165,7 +160,7 @@ class MediaRepository(
         val title = rawTitle.trim().ifBlank { if (isPlaying) label else "" }
         val artist = if (rawTitle.isBlank()) "" else rawArtist.trim().ifBlank { label }
 
-        _playback.value = MediaPlaybackInfo(
+        playback.value = MediaPlaybackInfo(
             hasPermission = true,
             hasActiveSession = title.isNotBlank(),
             isPlaying = isPlaying,
@@ -196,6 +191,20 @@ class MediaRepository(
         runCatching { activeController?.transportControls?.skipToPrevious() }
     }
 
+    fun openPlayer(fallbackPackage: String): Boolean {
+        val pkg = activeController?.packageName ?: fallbackPackage.ifBlank { null } ?: return false
+        return runCatching {
+            val intent = context.packageManager.getLaunchIntentForPackage(pkg)
+                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (intent != null) {
+                context.startActivity(intent)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
     fun resume() {
         val controller = activeController
         if (controller != null) {
@@ -207,15 +216,6 @@ class MediaRepository(
         runCatching {
             audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
             audio.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0))
-        }
-    }
-
-    fun openPlayer(fallbackPackage: String) {
-        val pkg = activeController?.packageName ?: fallbackPackage.ifBlank { null } ?: return
-        runCatching {
-            val intent = context.packageManager.getLaunchIntentForPackage(pkg)
-                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (intent != null) context.startActivity(intent)
         }
     }
 
