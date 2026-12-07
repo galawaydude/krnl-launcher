@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "krnl-launcher"
+rootProject.name = "lumia"
 include(":app")
