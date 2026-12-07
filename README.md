@@ -15,7 +15,7 @@ A fast, 100% offline **Nokia Lumia** launcher for Android.
 - **Built-in live tiles:** Analog Clock, Calendar, Screen Time, Notes (swipe tile to write), Now Playing (background wave visualizer, prev/play-pause/next, tap to open player), Alarm, and Torch.
 - **App list & A–Z Jump Grid:** Alphabetical app drawer with fuzzy search and quick letter jump.
 - **start+theme:** Dark & light modes, 20 Metro accent colours, optional app tile colours, Selawik font.
-- **Tiny & offline:** Zero `INTERNET` permission, pure Android Views/Canvas, ~222 KB release APK.
+- **Tiny, low RAM & offline:** Uses very little RAM (~25 MB foreground, ~13 MB background), ~222 KB release APK, pure Android Views/Canvas, zero `INTERNET` permission.
 
 ## Build
 ```bash
