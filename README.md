@@ -1,22 +1,23 @@
 # Lumo
 
-A lightweight, 100% offline **Nokia Lumia–like launcher** for Android, built with pure Android Views and Canvas (zero Compose, zero AndroidX runtime dependencies, ~222 KB signed release APK).
+A fast, 100% offline **Nokia Lumia** launcher for Android.
 
 <p align="center">
-  <img src="screenshots/start.png" width="23%" alt="Start screen" />
-  <img src="screenshots/applist.png" width="23%" alt="App list" />
-  <img src="screenshots/jumplist.png" width="23%" alt="A–Z jump list" />
-  <img src="screenshots/settings.png" width="23%" alt="start+theme settings" />
+  <img src="screenshots/start.png" width="19%" alt="Start" />
+  <img src="screenshots/applist.png" width="19%" alt="App list" />
+  <img src="screenshots/jumplist.png" width="19%" alt="Jump list" />
+  <img src="screenshots/widgets.png" width="19%" alt="Widgets" />
+  <img src="screenshots/settings.png" width="19%" alt="Settings" />
 </p>
 
-## Highlights
-- **Authentic Start grid:** Small, Medium, and Wide tiles with drag-to-reorder, resize, unpin, and 4- or 6-column layouts.
-- **Live tiles & widgets:** Analog Clock, Calendar, Screen Time, Notes (swipe tile to write), Now Playing (live background audio waves, prev/play-pause/next controls, tap to open active player), Alarm, and Torch.
-- **App list & A–Z Jump Grid:** Fast virtualized alphabetical list with fuzzy search and full-screen letter jump overlay.
-- **start+theme:** Dark & light modes, 20 Metro accent colours, optional per-app tile colours, Selawik typography.
-- **Fast & minimal:** Zero `INTERNET` permission, ~222 KB release APK, ~25 MB foreground PSS, ~13 MB background PSS, ~110 ms cold start.
+## Features
+- **Lumia Start screen:** Small, Medium, and Wide live tiles with drag-to-reorder, resize, unpin, and 4- or 6-column layouts.
+- **Built-in live tiles:** Analog Clock, Calendar, Screen Time, Notes (swipe tile to write), Now Playing (background wave visualizer, prev/play-pause/next, tap to open player), Alarm, and Torch.
+- **App list & A–Z Jump Grid:** Alphabetical app drawer with fuzzy search and quick letter jump.
+- **start+theme:** Dark & light modes, 20 Metro accent colours, optional app tile colours, Selawik font.
+- **Tiny & offline:** Zero `INTERNET` permission, pure Android Views/Canvas, ~222 KB release APK.
 
-## Build & Test
+## Build
 ```bash
 ./gradlew testDebugUnitTest assembleDebug assembleRelease
 ```
