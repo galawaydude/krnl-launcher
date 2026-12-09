@@ -101,7 +101,7 @@ class NotesOverlayView(
         }
 
         col.addView(TextView(context).apply {
-            text = "KRNL"
+            text = "LUMO"
             typeface = fonts.semibold
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(metro.fg)

@@ -1,6 +1,10 @@
-# Lumo
+<p align="center">
+  <img src="assets/icon.png" width="96" alt="Lumo" />
+</p>
 
-A fast, 100% offline **Nokia Lumia** launcher for Android.
+<h1 align="center">Lumo</h1>
+
+<p align="center">A tiny, fast, 100% offline <b>Nokia Lumia</b> launcher for Android.</p>
 
 <p align="center">
   <img src="screenshots/start.png" width="19%" alt="Start" />
@@ -11,11 +15,11 @@ A fast, 100% offline **Nokia Lumia** launcher for Android.
 </p>
 
 ## Features
-- **Lumia Start screen:** Small, Medium, and Wide live tiles with drag-to-reorder, resize, unpin, and 4- or 6-column layouts.
-- **Built-in live tiles:** Analog Clock, Calendar, Screen Time, Notes (swipe tile to write), Now Playing (background wave visualizer, prev/play-pause/next, tap to open player), Alarm, and Torch.
-- **App list & A–Z Jump Grid:** Alphabetical app drawer with fuzzy search and quick letter jump.
-- **start+theme:** Dark & light modes, 20 Metro accent colours, optional app tile colours, Selawik font.
-- **Tiny, low RAM & offline:** Uses very little RAM (~25 MB foreground, ~13 MB background), ~222 KB release APK, pure Android Views/Canvas, zero `INTERNET` permission.
+- **Lumia Start screen:** small, medium and wide live tiles with drag-to-reorder, resize, unpin and 4- or 6-column layouts.
+- **Built-in live tiles:** analog clock, calendar, screen time, notes (swipe the tile to write), now playing (wave visualizer, prev / play-pause / next), alarm and torch.
+- **App list and A–Z jump grid:** alphabetical app list with fuzzy search and quick letter jumps.
+- **start+theme:** dark and light modes, 20 Metro accent colours, optional brand-coloured app tiles and the Selawik font.
+- **Tiny and offline:** about 25 MB RAM in the foreground and 13 MB in the background, a ~220 KB release APK, pure Android Views and Canvas, and no `INTERNET` permission.
 
 ## Build
 ```bash

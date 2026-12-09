@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "lumia"
+rootProject.name = "lumo"
 include(":app")

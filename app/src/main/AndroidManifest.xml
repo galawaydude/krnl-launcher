@@ -42,7 +42,7 @@
         <service
             android:name=".media.KrnlMediaListenerService"
             android:exported="true"
-            android:label="KRNL Audio Deck"
+            android:label="Lumo now playing"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
