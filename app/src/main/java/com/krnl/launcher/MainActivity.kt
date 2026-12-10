@@ -934,9 +934,10 @@ class MainActivity : Activity() {
         )
         if (!LumoPerms.isHome(this)) {
             steps += CoachStep(
-                "make lumo your home",
-                "so the home button always brings you back to start. pick lumo, and tap change if your phone asks.",
-                okLabel = "set as home",
+                "set lumo as your home?",
+                "then the home button always brings you back to start, and lumo stays open behind your apps. you can change this later in settings, default home.",
+                okLabel = "yes",
+                skipLabel = "not now",
                 onOk = { askPerm(LumoPerms.HOME) }
             )
         } else {

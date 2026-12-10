@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -19,6 +20,7 @@ class CoachStep(
     val body: String,
     val page: Int = 0,
     val okLabel: String = "ok",
+    val skipLabel: String? = null,
     val target: (() -> RectF?)? = null,
     val onOk: (() -> Unit)? = null
 )
@@ -79,7 +81,7 @@ class CoachView(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setPadding(fonts.dpi(12f), fonts.dpi(10f), fonts.dpi(16f), fonts.dpi(10f))
             isClickable = true
-            setOnClickListener { finish() }
+            setOnClickListener { if (card.visibility == View.VISIBLE) finish() }
         }
         ok.apply {
             typeface = fonts.semibold
@@ -88,7 +90,7 @@ class CoachView(
             setPadding(fonts.dpi(22f), fonts.dpi(10f), fonts.dpi(22f), fonts.dpi(10f))
             isClickable = true
             attachTilt()
-            setOnClickListener { next() }
+            setOnClickListener { if (card.visibility == View.VISIBLE && card.alpha > 0.5f) next() }
         }
         buttons.addView(skip)
         buttons.addView(ok)
@@ -119,7 +121,10 @@ class CoachView(
     }
 
     private fun applyTheme() {
-        card.setBackgroundColor(metro.bg)
+        card.background = GradientDrawable().apply {
+            setColor(metro.bg)
+            setStroke(fonts.dpi(2f), metro.accent)
+        }
         counter.setTextColor(metro.accent)
         title.setTextColor(metro.fg)
         body.setTextColor(metro.fg)
@@ -136,17 +141,40 @@ class CoachView(
         title.text = step.title
         body.text = step.body
         ok.text = step.okLabel
-        skip.visibility = if (i == steps.size - 1) View.GONE else View.VISIBLE
+        val last = i == steps.size - 1
+        skip.text = step.skipLabel ?: "skip"
+        skip.visibility = if (last && step.skipLabel == null) View.GONE else View.VISIBLE
         hole = null
-        placeCard()
-        invalidate()
         removeCallbacks(measureRunnable)
         val moved = onPage(step.page)
-        if (step.target != null) postDelayed(measureRunnable, if (moved) 420L else 60L)
+        if (step.target != null) {
+            card.animate().cancel()
+            card.alpha = 0f
+            card.visibility = View.INVISIBLE
+            invalidate()
+            postDelayed(measureRunnable, if (moved) 420L else 60L)
+        } else {
+            placeCard()
+            reveal()
+            invalidate()
+        }
+    }
+
+    private fun reveal() {
+        card.visibility = View.VISIBLE
+        card.animate().cancel()
+        card.alpha = 0f
+        card.animate().alpha(1f).setDuration(160L).start()
     }
 
     private fun measureTarget() {
-        val r = steps[index].target?.invoke() ?: return
+        val r = steps[index].target?.invoke()
+        if (r == null) {
+            placeCard()
+            reveal()
+            invalidate()
+            return
+        }
         val pad = fonts.dp(8f)
         val here = IntArray(2)
         getLocationInWindow(here)
@@ -154,6 +182,7 @@ class CoachView(
         r.inset(-pad, -pad)
         hole = r
         placeCard()
+        reveal()
         invalidate()
     }
 
