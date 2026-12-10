@@ -4,7 +4,7 @@
 
 <h1 align="center">Lumo</h1>
 
-<p align="center">A tiny, fast, offline <b>Nokia Lumia</b> launcher for Android, with an optional AI mode that lets AI agents use your phone for you.</p>
+<p align="center">A tiny, fast <b>Nokia Lumia</b> launcher for Android, with an optional AI mode that lets AI agents use your phone for you.</p>
 
 <p align="center">
   <img src="screenshots/start.png" width="19%" alt="Start" />
@@ -27,6 +27,8 @@ Download the latest APK from [Releases](https://github.com/galawaydude/lumo/rele
 
 The installation process is a bit janked, ask some AI to help.
 
+After that, Lumo updates itself: when a new version is out it tells you, and **settings → updates** downloads and installs it.
+
 If Play Protect blocks the install, open the Play Store, tap your profile picture, then **Play Protect** → ⚙️, turn off **Scan apps with Play Protect**, install Lumo, then turn it back on.
 
 ## Features
@@ -34,10 +36,10 @@ If Play Protect blocks the install, open the Play Store, tap your profile pictur
 - **Built-in live tiles:** analog clock, calendar, screen time, notes (swipe the tile to write), reminders, now playing (wave visualizer, prev / play-pause / next), alarm, torch (with a brightness slider) and an assistant tile that shows the agent's last reply.
 - **App list and A–Z jump grid:** alphabetical app list with fuzzy search and quick letter jumps.
 - **start+theme:** dark and light modes, 20 Metro accent colours, optional brand-coloured app tiles, rounded or square corners and the Selawik font.
-- **Tiny and offline:** about 25 MB RAM in the foreground and 13 MB in the background, a ~290 KB release APK, pure Android Views and Canvas, and no `INTERNET` permission.
+- **Tiny:** about 28 MB RAM on Start (LineageOS's Trebuchet uses about 135 MB), a ~300 KB release APK, pure Android Views and Canvas. The only thing Lumo does online is check GitHub for its own updates.
 
 ## AI mode
-Optional: nothing runs until you set it up from **ai mode** in settings. Lumo itself still has no `INTERNET` permission: the agents run in [Termux](https://f-droid.org/packages/com.termux/), and the model runs in the cloud on your own account.
+Optional: nothing runs until you set it up from **ai mode** in settings. Lumo itself never talks to the model: the agents run in [Termux](https://f-droid.org/packages/com.termux/), and the model runs in the cloud on your own account.
 
 - **Agents:** any command-line agent that runs in Termux can use the phone through Lumo's `lumo` command. Lumo's setup screen installs agents and signs them in with your own account, no API key needed.
 - **Phone control:** an accessibility service lets the agent read the screen, open apps and links, tap, type, scroll and swipe. Ask for something like "making lasagna tonight, add what I need to my Blinkit cart and send me the recipe on WhatsApp" and it works through the apps itself.

@@ -240,7 +240,7 @@ class WelcomeView(
         header(col, side, "welcome")
         body(col, side, "Lumo turns your phone into a Windows Phone style Start screen: live tiles, a simple app list, and nothing running that you didn't ask for. Here's a quick tour, it takes half a minute.")
         tip(col, "tiny", "an app under 300 KB that barely touches your memory")
-        tip(col, "offline", "lumo has no internet permission at all")
+        tip(col, "private", "lumo only goes online to check for its own updates")
         tip(col, "yours", "every tile can be any app, any size, anywhere")
     }
 

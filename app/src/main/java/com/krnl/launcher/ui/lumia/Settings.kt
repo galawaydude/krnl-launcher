@@ -34,6 +34,8 @@ class SettingsOverlayView(
     private val onDefaultHome: () -> Unit,
     private val barLabel: () -> String,
     private val onBarMode: () -> Unit,
+    private val updateLabel: () -> String,
+    private val onUpdate: () -> Unit,
     private val onTour: () -> Unit,
     private val onGuide: () -> Unit
 ) : FrameLayout(context) {
@@ -46,6 +48,7 @@ class SettingsOverlayView(
     private var roundedSwitch: MetroSwitchView? = null
     private var upiSub: TextView? = null
     private var barSub: TextView? = null
+    private var updSub: TextView? = null
     private var appColorsSwitch: MetroSwitchView? = null
     private var moreTilesState: TextView? = null
     private var moreTilesSwitch: MetroSwitchView? = null
@@ -79,6 +82,10 @@ class SettingsOverlayView(
             picking = nextPicking
             if (picking) showPicker() else hidePicker()
         }
+    }
+
+    fun refreshLabels() {
+        syncValues()
     }
 
     private fun buildMainContent() {
@@ -142,6 +149,11 @@ class SettingsOverlayView(
         barSub = addItem(col, "bottom bar", barLabel(), true) {
             onBarMode()
             barSub?.let { it.text = barLabel() }
+        updSub?.let { it.text = updateLabel() }
+        }
+        updSub = addItem(col, "updates", updateLabel(), true) {
+            onUpdate()
+            updSub?.let { it.text = updateLabel() }
         }
         addItem(col, "guided tour", "a quick walk through every button", false) { onGuide() }
         addItem(col, "tour and permissions", "how lumo works, and what it can use", false) { onTour() }

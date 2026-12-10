@@ -12,4 +12,4 @@ A tiny, offline Windows Phone style launcher for Android.
 - Dark and light themes, 20 accent colours and rounded corners.
 - Optional AI mode: command-line agents running in Termux can read the screen, tap, type and scroll for you. Set it up from settings.
 
-Needs Android 8.0 or newer. Lumo has no internet permission.
+Needs Android 8.0 or newer. Lumo only goes online to check GitHub for its own updates, and updates itself from settings.

@@ -60,6 +60,7 @@ import com.krnl.launcher.ui.lumia.WidgetPickerView
 import com.krnl.launcher.ui.lumia.drawGlyph
 import com.krnl.launcher.ui.lumia.metroFor
 import com.krnl.launcher.util.Haptics
+import com.krnl.launcher.util.Updater
 
 class MainActivity : Activity() {
 
@@ -86,6 +87,7 @@ class MainActivity : Activity() {
     private var welcomeOverlay: WelcomeView? = null
     private var coachOverlay: CoachView? = null
     private lateinit var hub: AiHub
+    private lateinit var updater: Updater
     private var toastView: TextView? = null
 
     private var uiState: StartUi = StartUi()
@@ -235,7 +237,7 @@ class MainActivity : Activity() {
             startView.setPagerBusy(busy || pager.currentPage != 0)
         }
 
-        statusBarScrim = View(this)
+        statusBarScrim = View(this).apply { setBackgroundColor(metro.bg) }
         navBar = NavBarView(
             this, fonts,
             onWidgets = {
@@ -297,6 +299,8 @@ class MainActivity : Activity() {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb)
         }
 
+        updater = Updater(this, krnl.ioExecutor)
+        unsubs += updater.observe { onUpdateState(it) }
         unsubs += ctrl.ui.observe { onUiChanged(it) }
         unsubs += ctrl.notes.observe { list ->
             notesList = list
@@ -358,6 +362,28 @@ class MainActivity : Activity() {
             flags = if (light) flags or mask else flags and mask.inv()
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = flags
+        }
+    }
+
+    private fun updateLabel(): String = when (val st = updater.state) {
+        is Updater.State.Checking -> "checking..."
+        is Updater.State.Available -> "v${st.version} is out, tap to update"
+        is Updater.State.Downloading -> "downloading v${st.version}, ${st.percent}%"
+        is Updater.State.NeedsPermission -> "allow lumo to install updates, then come back"
+        is Updater.State.Installing -> "installing..."
+        is Updater.State.Failed -> "${st.message}, tap to try again"
+        is Updater.State.Latest -> "v${updater.current}, up to date"
+        is Updater.State.Idle -> "v${updater.current}, tap to check"
+    }
+
+    private fun onUpdateState(st: Updater.State) {
+        settingsOverlay?.refreshLabels()
+        if (st is Updater.State.Available) {
+            val prefs = getSharedPreferences(UI_PREFS, MODE_PRIVATE)
+            if (prefs.getString(UPDATE_TOLD, null) != st.version) {
+                prefs.edit().putString(UPDATE_TOLD, st.version).apply()
+                showToast("lumo v${st.version} is out, update it in settings")
+            }
         }
     }
 
@@ -714,6 +740,8 @@ class MainActivity : Activity() {
             onDefaultHome = { askPerm(LumoPerms.HOME) },
             barLabel = ::barLabel,
             onBarMode = ::cycleBarMode,
+            updateLabel = ::updateLabel,
+            onUpdate = { updater.update() },
             onTour = {
                 closeSettings(immediate = true)
                 openWelcome()
@@ -1126,6 +1154,8 @@ class MainActivity : Activity() {
         chatOverlay?.let { hub.chatVisible = it.currentAgent }
         if (aiSetupOverlay != null) hub.refresh()
         welcomeOverlay?.refreshPerms()
+        updater.onResume()
+        updater.checkIfDue()
     }
 
     override fun onPause() {
@@ -1176,6 +1206,7 @@ class MainActivity : Activity() {
         const val BAR_AUTO = "auto"
         const val BAR_ON = "on"
         const val BAR_OFF = "off"
+        const val UPDATE_TOLD = "update_told"
     }
 }
 
