@@ -23,7 +23,7 @@
 </p>
 
 ## Install
-Download the latest APK from [Releases](https://github.com/galawaydude/lumo/releases/latest). Coming to the Play Store soon.
+Download the latest APK from [Releases](https://github.com/galawaydude/lumo/releases/latest). Will push to the Play Store once it's a bit more stable.
 
 The installation process is a bit janked, ask some AI to help.
 
