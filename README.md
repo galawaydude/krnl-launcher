@@ -22,6 +22,11 @@
   <img src="screenshots/ai-tile.png" width="19%" alt="Assistant tile" />
 </p>
 
+## Install
+Download the latest APK from [Releases](https://github.com/galawaydude/lumo/releases/latest). Coming to the Play Store soon.
+
+If Play Protect blocks the install, open the Play Store, tap your profile picture, then **Play Protect** → ⚙️, turn off **Scan apps with Play Protect**, install Lumo, then turn it back on.
+
 ## Features
 - **Lumia Start screen:** small, medium and wide live tiles with drag-to-reorder, resize, unpin and 4- or 6-column layouts.
 - **Built-in live tiles:** analog clock, calendar, screen time, notes (swipe the tile to write), reminders, now playing (wave visualizer, prev / play-pause / next), alarm, torch (with a brightness slider) and an assistant tile that shows the agent's last reply.
