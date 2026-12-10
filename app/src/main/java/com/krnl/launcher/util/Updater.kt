@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -93,7 +92,7 @@ class Updater(context: Context, private val executor: ExecutorService) {
             prefs.edit().putLong(LAST_CHECK, System.currentTimeMillis()).apply()
             val rel = result.getOrNull()
             when {
-                result.isFailure -> set(State.Failed("couldn't reach github"))
+                result.isFailure -> set(State.Failed("couldn't reach github (${result.exceptionOrNull()?.message ?: "no connection"})"))
                 rel != null && newer(rel.first, current) -> {
                     prefs.edit().putString(KNOWN_VERSION, rel.first).putString(KNOWN_URL, rel.second).apply()
                     set(State.Available(rel.first, rel.second))
@@ -182,22 +181,18 @@ class Updater(context: Context, private val executor: ExecutorService) {
     }
 
     private fun fetchLatest(): Pair<String, String>? {
-        val conn = URL(API).openConnection() as HttpURLConnection
+        val conn = URL(LATEST).openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = false
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
-        conn.setRequestProperty("Accept", "application/vnd.github+json")
         conn.setRequestProperty("User-Agent", "lumo-launcher")
         try {
-            if (conn.responseCode != 200) error("http ${conn.responseCode}")
-            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            val tag = json.optString("tag_name").removePrefix("v")
-            val assets = json.optJSONArray("assets") ?: return null
-            for (i in 0 until assets.length()) {
-                val a = assets.getJSONObject(i)
-                val url = a.optString("browser_download_url")
-                if (url.endsWith(".apk")) return tag to url
-            }
-            return null
+            val code = conn.responseCode
+            if (code !in 300..399) error("http $code")
+            val location = conn.getHeaderField("Location") ?: return null
+            val tag = location.substringAfterLast("/tag/", "").substringBefore('?')
+            if (tag.isEmpty()) return null
+            return tag.removePrefix("v") to "$DOWNLOAD/$tag/lumo-$tag.apk"
         } finally {
             conn.disconnect()
         }
@@ -248,7 +243,8 @@ class Updater(context: Context, private val executor: ExecutorService) {
     }
 
     companion object {
-        private const val API = "https://api.github.com/repos/galawaydude/lumo/releases/latest"
+        private const val LATEST = "https://github.com/galawaydude/lumo/releases/latest"
+        private const val DOWNLOAD = "https://github.com/galawaydude/lumo/releases/download"
         private const val ACTION_STATUS = "com.krnl.launcher.UPDATE_STATUS"
         private const val PREFS = "lumo_updates"
         private const val LAST_CHECK = "last_check"
