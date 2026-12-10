@@ -392,9 +392,8 @@ class MainActivity : Activity() {
         if (!force && want == barShown) return
         barShown = want
         val navPx = barPx()
-        navBar.visibility = if (barShown) View.VISIBLE else View.GONE
         navBar.setBottomInset(systemBottomPx)
-        navBar.layoutParams = (navBar.layoutParams as FrameLayout.LayoutParams).apply { height = fonts.dpi(NAV_BAR_DP) + systemBottomPx }
+        navBar.layoutParams = (navBar.layoutParams as FrameLayout.LayoutParams).apply { height = navPx + systemBottomPx }
         startView.setInsets(topInsetPx, systemBottomPx + navPx)
         appListView.setInsets(topInsetPx, systemBottomPx + navPx)
     }
