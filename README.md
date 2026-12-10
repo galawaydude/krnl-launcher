@@ -27,7 +27,7 @@
 - **Built-in live tiles:** analog clock, calendar, screen time, notes (swipe the tile to write), reminders, now playing (wave visualizer, prev / play-pause / next), alarm, torch (with a brightness slider) and an assistant tile that shows the agent's last reply.
 - **App list and A–Z jump grid:** alphabetical app list with fuzzy search and quick letter jumps.
 - **start+theme:** dark and light modes, 20 Metro accent colours, optional brand-coloured app tiles, rounded or square corners and the Selawik font.
-- **Tiny and offline:** about 25 MB RAM in the foreground and 13 MB in the background, a ~220 KB release APK, pure Android Views and Canvas, and no `INTERNET` permission.
+- **Tiny and offline:** about 25 MB RAM in the foreground and 13 MB in the background, a ~290 KB release APK, pure Android Views and Canvas, and no `INTERNET` permission.
 
 ## AI mode
 Optional: nothing runs until you set it up from **ai mode** in settings. Lumo itself still has no `INTERNET` permission: the agents run in [Termux](https://f-droid.org/packages/com.termux/), and the model runs in the cloud on your own account.

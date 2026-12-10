@@ -1,6 +1,7 @@
 package com.krnl.launcher
 
 import android.app.Activity
+import android.app.role.RoleManager
 import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -37,6 +39,8 @@ import com.krnl.launcher.ui.StartUi
 import com.krnl.launcher.ui.lumia.AiSetupView
 import com.krnl.launcher.ui.lumia.AppListView
 import com.krnl.launcher.ui.lumia.ChatView
+import com.krnl.launcher.ui.lumia.LumoPerms
+import com.krnl.launcher.ui.lumia.WelcomeView
 import com.krnl.launcher.ui.lumia.ContextMenuView
 import com.krnl.launcher.ui.lumia.Glyph
 import com.krnl.launcher.ui.lumia.Metro
@@ -76,6 +80,7 @@ class MainActivity : Activity() {
     private var settingsOverlay: SettingsOverlayView? = null
     private var aiSetupOverlay: AiSetupView? = null
     private var chatOverlay: ChatView? = null
+    private var welcomeOverlay: WelcomeView? = null
     private lateinit var hub: AiHub
     private var toastView: TextView? = null
 
@@ -298,6 +303,9 @@ class MainActivity : Activity() {
             AiHub.ACTION_CHAT -> mainHandler.post { openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent) }
             AiHub.ACTION_SETUP -> mainHandler.post { openAiSetup() }
         }
+        if (!getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE).getBoolean(WELCOME_DONE, false)) {
+            mainHandler.post { openWelcome() }
+        }
     }
 
     private fun configureEdgeToEdge() {
@@ -343,6 +351,7 @@ class MainActivity : Activity() {
             appListView.setInsets(top, bottom + navPx)
             aiSetupOverlay?.setInsets(top, bottom)
             chatOverlay?.setInsets(top, bottom)
+            welcomeOverlay?.setInsets(top, bottom)
         }
         if (imeBottomPx != ime) {
             imeBottomPx = ime
@@ -362,6 +371,7 @@ class MainActivity : Activity() {
             navBar.setTheme(metro)
             startView.setTheme(metro)
             appListView.setTheme(metro)
+            welcomeOverlay?.setTheme(metro)
             applySystemBarAppearance(metro.light)
             if (lastBgApplied != metro.bg) {
                 lastBgApplied = metro.bg
@@ -415,7 +425,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncPagerScrollEnabled() {
-        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && chatOverlay == null && moreFor == null
+        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && chatOverlay == null && welcomeOverlay == null && moreFor == null
     }
 
     private fun setEditKeyState(key: String?) {
@@ -639,7 +649,11 @@ class MainActivity : Activity() {
             onRounded = ctrl::setRounded,
             upiLabel = ctrl::upiLabel,
             onUpiApp = ctrl::cycleUpiApp,
-            onDefaultHome = ctrl::openHomeSettings
+            onDefaultHome = ctrl::openHomeSettings,
+            onTour = {
+                closeSettings(immediate = true)
+                openWelcome()
+            }
         ).apply {
             alpha = 0f
             translationX = resources.displayMetrics.widthPixels / 5f
@@ -768,6 +782,77 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_TERMUX) hub.refresh()
+        if (requestCode == REQ_NOTIFY) welcomeOverlay?.refreshPerms()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_HOME) {
+            if (!LumoPerms.isHome(this)) ctrl.openHomeSettings()
+            welcomeOverlay?.refreshPerms()
+        }
+    }
+
+    private fun openWelcome() {
+        if (welcomeOverlay != null) return
+        setEditKeyState(null)
+        val view = WelcomeView(
+            this, fonts, metro, topInsetPx, systemBottomPx,
+            onPerm = { askPerm(it) },
+            onDone = {
+                getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE).edit().putBoolean(WELCOME_DONE, true).apply()
+                closeWelcome()
+            }
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+        }
+        welcomeOverlay = view
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
+    }
+
+    private fun closeWelcome() {
+        val view = welcomeOverlay ?: return
+        welcomeOverlay = null
+        syncPagerScrollEnabled()
+        slideOut(view, immediate = false)
+    }
+
+    private fun askPerm(id: String) {
+        when (id) {
+            LumoPerms.HOME -> {
+                val rm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) getSystemService(RoleManager::class.java) else null
+                if (rm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    rm.isRoleAvailable(RoleManager.ROLE_HOME) && !rm.isRoleHeld(RoleManager.ROLE_HOME)
+                ) {
+                    @Suppress("DEPRECATION")
+                    runCatching { startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME), REQ_HOME) }
+                        .onFailure { ctrl.openHomeSettings() }
+                } else {
+                    ctrl.openHomeSettings()
+                }
+            }
+            LumoPerms.USAGE -> LumoPerms.openSettings(this, Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            LumoPerms.MEDIA -> LumoPerms.openSettings(this, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            LumoPerms.REMIND -> when {
+                !LumoPerms.hasNotify(this) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                    val prefs = getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE)
+                    val asked = prefs.getBoolean(ASKED_NOTIFY, false)
+                    if (asked && !shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS)) {
+                        LumoPerms.openNotificationSettings(this)
+                    } else {
+                        prefs.edit().putBoolean(ASKED_NOTIFY, true).apply()
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
+                    }
+                }
+                !LumoPerms.hasExact(this) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    LumoPerms.openSettings(this, Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, withPackage = true)
+                else -> LumoPerms.openNotificationSettings(this)
+            }
+        }
     }
 
     private fun showToast(msg: String) {
@@ -802,6 +887,7 @@ class MainActivity : Activity() {
 
     private fun handleBackNavigation() {
         when {
+            welcomeOverlay != null -> welcomeOverlay?.back()
             moreFor != null -> closeMoreMenu()
             pickingAccent -> {
                 pickingAccent = false
@@ -870,6 +956,7 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(prewarmAppList, 450L)
         chatOverlay?.let { hub.chatVisible = it.currentAgent }
         if (aiSetupOverlay != null) hub.refresh()
+        welcomeOverlay?.refreshPerms()
     }
 
     override fun onPause() {
@@ -909,6 +996,11 @@ class MainActivity : Activity() {
     private companion object {
         const val NAV_BAR_DP = 48f
         const val REQ_TERMUX = 42
+        const val REQ_NOTIFY = 43
+        const val REQ_HOME = 44
+        const val WELCOME_PREFS = "lumo_welcome"
+        const val WELCOME_DONE = "done"
+        const val ASKED_NOTIFY = "asked_notify"
     }
 }
 

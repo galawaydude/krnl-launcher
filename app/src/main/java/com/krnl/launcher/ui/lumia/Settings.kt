@@ -31,7 +31,8 @@ class SettingsOverlayView(
     private val onRounded: (Boolean) -> Unit,
     private val upiLabel: () -> String,
     private val onUpiApp: () -> Unit,
-    private val onDefaultHome: () -> Unit
+    private val onDefaultHome: () -> Unit,
+    private val onTour: () -> Unit
 ) : FrameLayout(context) {
 
     private var picking = false
@@ -134,6 +135,7 @@ class SettingsOverlayView(
 
         addItem(col, "ai mode", "claude and antigravity on your phone", true) { onAiMode() }
         addItem(col, "default home", "make lumo your start screen", false) { onDefaultHome() }
+        addItem(col, "tour and permissions", "how lumo works, and what it can use", false) { onTour() }
 
         col.addView(TextView(context).apply {
             text = "Selawik font © Microsoft, SIL Open Font License 1.1"
