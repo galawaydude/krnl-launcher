@@ -1,0 +1,22 @@
+#!/data/data/com.termux/files/usr/bin/bash
+. "$HOME/.lumo/env"
+back() {
+  am start -n "$LUMO_PKG/.MainActivity" -a "$LUMO_PKG.AI_SETUP" >/dev/null 2>&1
+}
+clear
+case "$1" in
+  claude)
+    printf '\n  Sign in to Claude\n\n  Your browser will open. Sign in with the Claude account that has\n  your Pro or Max plan, approve, and come back here.\n  When it says you are logged in, type /exit (or press Ctrl+C twice).\n\n'
+    sleep 2
+    cd "$HOME/lumo" && claude
+    ;;
+  antigravity)
+    printf '\n  Sign in to Antigravity\n\n  Your browser will open. Sign in with your Google account, approve,\n  and come back here. When the chat prompt appears, type /exit.\n\n'
+    sleep 2
+    cd "$HOME/lumo" && agy
+    ;;
+esac
+printf '\n  Done. Going back to Lumo...\n'
+sleep 1
+back
+exit 0

@@ -2,6 +2,7 @@ package com.krnl.launcher.ui
 
 import com.krnl.launcher.KrnlApplication
 import com.krnl.launcher.data.model.AppEntry
+import com.krnl.launcher.data.repository.PayAction
 import com.krnl.launcher.data.repository.StartPrefs
 import com.krnl.launcher.data.repository.TileIcon
 import com.krnl.launcher.domain.AppGroups
@@ -9,6 +10,7 @@ import com.krnl.launcher.domain.StartLayout
 import com.krnl.launcher.domain.StartTile
 import com.krnl.launcher.domain.TileSize
 import com.krnl.launcher.domain.WidgetKind
+import com.krnl.launcher.ui.lumia.PayTap
 import com.krnl.launcher.util.StateHolder
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -166,9 +168,55 @@ class StartController(private val krnl: KrnlApplication) {
             WidgetKind.MUSIC -> w.openMusicApp()
             WidgetKind.TORCH -> w.toggleTorch()
             WidgetKind.ALARM -> w.openAlarms()
-            WidgetKind.NOTES -> Unit
+            WidgetKind.PAY -> if (!w.pay(PayAction.SCAN)) emitMessage("install a UPI app first")
+            WidgetKind.NAV -> w.openNav()
+            WidgetKind.NOTES, WidgetKind.REMINDERS, WidgetKind.ASSISTANT -> Unit
         }
     }
+
+    fun setTorchLevel(level: Int) = krnl.widgetRepository.setTorchLevel(level)
+
+    fun payTap(tap: PayTap) {
+        val action = when (tap) {
+            PayTap.SCAN -> PayAction.SCAN
+            PayTap.SEND -> PayAction.SEND
+            PayTap.BALANCE -> PayAction.BALANCE
+        }
+        if (!krnl.widgetRepository.pay(action)) emitMessage("install a UPI app first")
+    }
+
+    fun payActions(): List<PayAction> {
+        val pkg = krnl.payRepository.resolve(start.state.value.upiApp)?.packageName ?: return emptyList()
+        return krnl.payRepository.available(pkg).ifEmpty { listOf(PayAction.SCAN) }
+    }
+
+    fun runPay(action: PayAction) {
+        if (!krnl.widgetRepository.pay(action)) emitMessage("install a UPI app first")
+    }
+
+    fun upiLabel(): String = krnl.payRepository.resolve(start.state.value.upiApp)?.label?.lowercase() ?: "no UPI app installed"
+
+    fun cycleUpiApp() {
+        val next = krnl.payRepository.next(krnl.payRepository.resolve(start.state.value.upiApp)?.packageName.orEmpty()) ?: run {
+            emitMessage("no UPI app installed")
+            return
+        }
+        start.setUpiApp(next.packageName)
+        krnl.widgetRepository.refreshPay()
+    }
+
+    fun payTo(vpa: String, amount: String?) {
+        val pkg = krnl.payRepository.resolve(start.state.value.upiApp)?.packageName.orEmpty()
+        if (!krnl.payRepository.payTo(pkg, vpa, amount)) emitMessage("no UPI app can take this payment")
+    }
+
+    val reminders get() = krnl.reminderRepository.reminders
+    fun addReminder(text: String, atMs: Long) {
+        krnl.reminderRepository.add(text, atMs)
+        emitMessage("i'll remind you")
+    }
+    fun doneReminder(id: String) = krnl.reminderRepository.remove(id)
+    fun snoozeReminder(id: String) = krnl.reminderRepository.snooze(id, 60 * 60_000L)
 
     fun musicPrev() = krnl.widgetRepository.prevMusic()
     fun musicToggle() = krnl.widgetRepository.tapMusic()
@@ -191,6 +239,7 @@ class StartController(private val krnl: KrnlApplication) {
     fun setMoreTiles(more: Boolean) = start.setMoreTiles(more)
     fun setHaptics(on: Boolean) = start.setHaptics(on)
     fun setAppColors(on: Boolean) = start.setAppColors(on)
+    fun setRounded(on: Boolean) = start.setRounded(on)
 
     fun appInfo(app: AppEntry) = apps.openAppInfo(app)
     fun uninstall(app: AppEntry) = apps.requestUninstall(app)

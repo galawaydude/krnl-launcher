@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Lumo</string>
+    <string name="control_description">Lets the AI agents you start from Lumo read the screen and tap, type and scroll for you. Lumo asks before anything that sends, pays, deletes or calls. Nothing runs unless you start an agent in Lumo.</string>
+    <string name="control_label">Lumo phone control</string>
 </resources>

@@ -37,6 +37,8 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+const val CORNER_DP = 8f
+
 class StartGeometry(widthPx: Float, val columns: Int) {
     val margin: Float = widthPx * 0.0458f
     val unit: Float = (widthPx - margin * 2f) / (columns + GAP_RATIO * (columns - 1))
@@ -80,6 +82,8 @@ private class GhostTile(
 
 enum class MusicAction { PREV, TOGGLE, NEXT, OPEN }
 
+enum class PayTap { SCAN, SEND, BALANCE }
+
 class StartView(
     context: Context,
     private val fonts: MetroFonts,
@@ -90,6 +94,8 @@ class StartView(
     var onTap: ((StartTile, AppEntry?) -> Unit)? = null
     var onMusicAction: ((MusicAction) -> Unit)? = null
     var onSwipeNotes: ((StartTile) -> Unit)? = null
+    var onTorchLevel: ((Int) -> Unit)? = null
+    var onPayTap: ((PayTap) -> Unit)? = null
     var onEdit: ((String?) -> Unit)? = null
     var onUnpin: ((String) -> Unit)? = null
     var onResize: ((String) -> Unit)? = null
@@ -174,6 +180,9 @@ class StartView(
     private var scrolling = false
     private var swipingNotes = false
     private var notesSwipeDx = 0f
+    private var slidingTorch = false
+    private var torchStartLevel = 1
+    private var torchLastLevel = 1
     private var longPressed = false
 
     private val clockTick = object : Runnable {
@@ -220,7 +229,7 @@ class StartView(
     }
 
     private val longPressRunnable = Runnable {
-        if (scrolling || swipingNotes || downBadge != 0) return@Runnable
+        if (scrolling || swipingNotes || slidingTorch || downBadge != 0) return@Runnable
         longPressed = true
         val key = downTileKey
         if (key != null) {
@@ -700,7 +709,7 @@ class StartView(
         if (app != null && icon == null && face == null && cached != null && !cached.bmp.isRecycled && cached.bmp.width == bw && cached.bmp.height == bh) {
             return cached.bmp
         }
-        var stamp = (bw.toLong() shl 48) xor (bh.toLong() shl 32) xor metro.accent.toLong() xor (if (metro.appColors) 1L else 0L)
+        var stamp = (bw.toLong() shl 48) xor (bh.toLong() shl 32) xor metro.accent.toLong() xor (if (metro.appColors) 1L else 0L) xor (if (metro.rounded) 2L else 0L) xor (metro.bg.toLong() shl 8)
         if (app != null) {
             stamp = stamp * 31L + (icon?.color ?: 0)
             stamp = stamp * 31L + (if (icon != null) System.identityHashCode(icon.bitmap) else 0)
@@ -731,6 +740,32 @@ class StartView(
                 WidgetKind.TORCH -> {
                     stamp = stamp * 31L + (if (widgetData.torchOn) 1 else 0)
                     stamp = stamp * 31L + (torchAnim.value * 255f).toInt()
+                    stamp = stamp * 31L + widgetData.torchLevel * 7 + widgetData.torchMax
+                }
+                WidgetKind.REMINDERS -> {
+                    stamp = stamp * 31L + widgetData.reminders.hashCode()
+                    stamp = stamp * 31L + (wallNowMs / 60_000L)
+                }
+                WidgetKind.PAY -> {
+                    stamp = stamp * 31L + widgetData.payApp.hashCode()
+                    stamp = stamp * 31L + widgetData.payLabel.hashCode()
+                }
+                WidgetKind.ASSISTANT -> {
+                    val hub = com.krnl.launcher.ai.AiHub.peek()
+                    val st = hub?.state?.value
+                    val agent = hub?.lastAgent.orEmpty()
+                    stamp = stamp * 31L + agent.hashCode()
+                    stamp = stamp * 31L + (if (st != null && agent in st.running) 1 else 0)
+                    stamp = stamp * 31L + (st?.chats?.get(agent)?.lastOrNull()?.hashCode() ?: 0)
+                    stamp = stamp * 31L + (if (st?.anyReady == true) 1 else 0)
+                }
+                WidgetKind.NAV -> {
+                    val nav = widgetData.nav
+                    stamp = stamp * 31L + (if (nav.active) 1 else 0)
+                    stamp = stamp * 31L + nav.title.hashCode()
+                    stamp = stamp * 31L + nav.text.hashCode()
+                    stamp = stamp * 31L + nav.sub.hashCode()
+                    stamp = stamp * 31L + System.identityHashCode(nav.arrow)
                 }
             }
         }
@@ -803,6 +838,7 @@ class StartView(
         if (app == null) {
             val kind = widgetKind ?: return
             drawer.drawWidgetTile(context, canvas, kind, tile.size, w, h, metro, widgetData, latestNote, noteCount, torchAnim.value, musicWavePhase)
+            if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
             return
         }
 
@@ -858,6 +894,7 @@ class StartView(
             }
             canvas.drawText(text, 0, text.length, pad, h - medium * 0.05f - fm.descent, drawer.textPaint)
         }
+        if (metro.rounded) canvas.bakeCorners(w, h, fonts.dp(CORNER_DP), metro.bg)
     }
 
     private fun hitTestBadge(x: Float, y: Float): Int {
@@ -909,6 +946,7 @@ class StartView(
                 scrolling = false
                 swipingNotes = false
                 notesSwipeDx = 0f
+                slidingTorch = false
                 longPressed = false
                 downBadge = hitTestBadge(ev.x, ev.y)
                 downTileIndex = if (downBadge == 0) hitTestTile(ev.x, ev.y) else -1
@@ -942,10 +980,18 @@ class StartView(
                 }
                 if (downBadge != 0) return true
 
-                if (!scrolling && !swipingNotes) {
+                if (!scrolling && !swipingNotes && !slidingTorch) {
                     val isNotes = downTileKey == WidgetKind.NOTES.key && editKey == null
+                    val isTorch = downTileKey == WidgetKind.TORCH.key && editKey == null && widgetData.torchMax > 1
                     if (isNotes && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
                         swipingNotes = true
+                        mainHandler.removeCallbacks(longPressRunnable)
+                        downTileKey?.let { visuals[it]?.tilt?.release() }
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    } else if (isTorch && abs(dx) > touchSlop && abs(dx) > abs(dy)) {
+                        slidingTorch = true
+                        torchStartLevel = if (widgetData.torchOn) widgetData.torchLevel else 0
+                        torchLastLevel = torchStartLevel
                         mainHandler.removeCallbacks(longPressRunnable)
                         downTileKey?.let { visuals[it]?.tilt?.release() }
                         parent?.requestDisallowInterceptTouchEvent(true)
@@ -962,6 +1008,16 @@ class StartView(
 
                 if (swipingNotes) {
                     notesSwipeDx = dx
+                    return true
+                }
+
+                if (slidingTorch) {
+                    val step = geo.unit * 0.42f
+                    val level = (torchStartLevel + (dx / step).roundToInt()).coerceIn(1, widgetData.torchMax)
+                    if (level != torchLastLevel) {
+                        torchLastLevel = level
+                        onTorchLevel?.invoke(level)
+                    }
                     return true
                 }
 
@@ -990,6 +1046,8 @@ class StartView(
                             onSwipeNotes?.invoke(tile)
                         }
                     }
+                } else if (slidingTorch) {
+                    Unit
                 } else if (scrolling) {
                     val vt = velocityTracker
                     vt?.computeCurrentVelocity(1000)
@@ -1081,6 +1139,19 @@ class StartView(
                         MusicAction.OPEN
                     }
                     onMusicAction?.invoke(action)
+                } else if (app == null && tile.key == WidgetKind.PAY.key && tile.size == TileSize.WIDE) {
+                    val vis = visuals[tile.key]
+                    val tw = geo.span(tile.size.w)
+                    val th = geo.span(tile.size.h)
+                    val lx = if (vis != null) downX - vis.ax.value else 0f
+                    val ly = if (vis != null) downY + scrollOffset - vis.ay.value else 0f
+                    onPayTap?.invoke(
+                        when {
+                            lx < tw / 2f -> PayTap.SCAN
+                            ly < th / 2f -> PayTap.SEND
+                            else -> PayTap.BALANCE
+                        }
+                    )
                 } else {
                     onTap?.invoke(tile, app)
                 }
@@ -1130,6 +1201,7 @@ class StartView(
         scrolling = false
         swipingNotes = false
         notesSwipeDx = 0f
+        slidingTorch = false
         longPressed = false
         velocityTracker?.recycle()
         velocityTracker = null

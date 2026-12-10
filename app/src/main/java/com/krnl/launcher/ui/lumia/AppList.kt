@@ -36,7 +36,9 @@ import android.widget.TextView
 import com.krnl.launcher.data.model.AppEntry
 import com.krnl.launcher.data.repository.TileIcon
 import com.krnl.launcher.domain.AppGroups
+import com.krnl.launcher.data.repository.PayRepository
 import com.krnl.launcher.domain.FuzzyMatcher
+import com.krnl.launcher.domain.WidgetKind
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -44,6 +46,7 @@ private sealed interface ListRow {
     data class Header(val letter: String) : ListRow
     data class App(val app: AppEntry) : ListRow
     data object SettingsRow : ListRow
+    data class Pay(val vpa: String, val amount: String?) : ListRow
 }
 
 class AppListView(
@@ -59,6 +62,7 @@ class AppListView(
     var onUninstall: ((AppEntry) -> Unit)? = null
     var onInfo: ((AppEntry) -> Unit)? = null
     var onOpenSettings: (() -> Unit)? = null
+    var onPay: ((String, String?) -> Unit)? = null
 
     private var metro: Metro = metroFor("cobalt", false)
     private var groups: List<Pair<String, List<AppEntry>>> = emptyList()
@@ -94,6 +98,7 @@ class AppListView(
             }
             onLongPressApp = { app -> openContextMenu(app) }
             onTapSettings = { onOpenSettings?.invoke() }
+            onTapPay = { vpa, amount -> onPay?.invoke(vpa, amount) }
         }
         mainColumn.addView(topBarHolder, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         mainColumn.addView(listCanvas, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
@@ -243,7 +248,8 @@ class AppListView(
                 })
                 setOnEditorActionListener { _, actionId, ev ->
                     if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEARCH || (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER)) {
-                        listCanvas.firstApp()?.let { onLaunch?.invoke(it) }
+                        val pay = if (WidgetKind.PAY.available) PayRepository.parsePayQuery(query) else null
+                        if (pay != null) onPay?.invoke(pay.first, pay.second) else listCanvas.firstApp()?.let { onLaunch?.invoke(it) }
                         true
                     } else {
                         false
@@ -298,6 +304,7 @@ class AppListView(
             }
             rows.add(ListRow.SettingsRow)
         } else {
+            if (WidgetKind.PAY.available) PayRepository.parsePayQuery(query)?.let { rows.add(ListRow.Pay(it.first, it.second)) }
             val scored = ArrayList<Pair<AppEntry, Int>>(64)
             for ((_, apps) in groups) {
                 for (a in apps) {
@@ -392,6 +399,7 @@ private class AppListCanvas(
     var onTapApp: ((AppEntry) -> Unit)? = null
     var onLongPressApp: ((AppEntry) -> Unit)? = null
     var onTapSettings: (() -> Unit)? = null
+    var onTapPay: ((String, String?) -> Unit)? = null
 
     private var metro: Metro = metroFor("cobalt", false)
     private var rows: List<ListRow> = emptyList()
@@ -425,7 +433,7 @@ private class AppListCanvas(
     }
 
     private fun getOrBakeLetterSquare(letter: String, tileI: Int): Bitmap {
-        val key = "h:$letter:$tileI:${metro.bg}:${metro.accent}"
+        val key = "h:$letter:$tileI:${metro.bg}:${metro.accent}:${metro.rounded}"
         var baked = squareCache.get(key)
         if (baked == null || baked.isRecycled) {
             baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
@@ -451,7 +459,7 @@ private class AppListCanvas(
                     if (icon == null) {
                         loadIconAsync(app) { prewarmTopRows() }
                     } else {
-                        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}"
+                        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}:${metro.rounded}:${metro.bg}"
                         if (squareCache.get(cacheKey) == null) {
                             val baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
                             sqCanvas.setBitmap(baked)
@@ -460,13 +468,14 @@ private class AppListCanvas(
                             val o = (tileI - sz) / 2f
                             dstRect.set(o, o, o + sz, o + sz)
                             sqCanvas.drawBitmap(icon.bitmap, null, dstRect, bmpPaint)
+                            if (metro.rounded) sqCanvas.bakeCorners(tileI.toFloat(), tileI.toFloat(), fonts.dp(CORNER_DP * 0.75f), metro.bg)
                             sqCanvas.setBitmap(null)
                             squareCache.put(cacheKey, baked)
                         }
                     }
                     if (++count >= 14) break
                 }
-                is ListRow.SettingsRow -> Unit
+                is ListRow.SettingsRow, is ListRow.Pay -> Unit
             }
         }
     }
@@ -575,6 +584,7 @@ private class AppListCanvas(
                 is ListRow.Header -> tile * 0.22f + tile + tile * 0.14f
                 is ListRow.App -> tile * 0.08f + tile + tile * 0.08f
                 is ListRow.SettingsRow -> tile * 0.5f + tile
+                is ListRow.Pay -> tile * 0.08f + tile + tile * 0.08f
             }
             rowHeights[i] = h
             y += h
@@ -674,7 +684,7 @@ private class AppListCanvas(
                         loadIconAsync(app) { invalidate() }
                     }
                     if (icon != null) {
-                        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}"
+                        val cacheKey = "${app.key}:${tileI}:${metro.tileFor(icon)}:${System.identityHashCode(icon.bitmap)}:${metro.rounded}:${metro.bg}"
                         var baked = squareCache.get(cacheKey)
                         if (baked == null || baked.isRecycled) {
                             baked = Bitmap.createBitmap(tileI, tileI, Bitmap.Config.RGB_565)
@@ -684,6 +694,7 @@ private class AppListCanvas(
                             val o = (tileI - sz) / 2f
                             dstRect.set(o, o, o + sz, o + sz)
                             sqCanvas.drawBitmap(icon.bitmap, null, dstRect, bmpPaint)
+                            if (metro.rounded) sqCanvas.bakeCorners(tileI.toFloat(), tileI.toFloat(), fonts.dp(CORNER_DP * 0.75f), metro.bg)
                             sqCanvas.setBitmap(null)
                             squareCache.put(cacheKey, baked)
                         }
@@ -692,7 +703,12 @@ private class AppListCanvas(
                         paint.reset()
                         paint.style = Paint.Style.FILL
                         paint.color = metro.tileFor(null)
-                        canvas.drawRect(side, boxTop, side + tile, boxTop + tile, paint)
+                        if (metro.rounded) {
+                            val r = fonts.dp(CORNER_DP * 0.75f)
+                            canvas.drawRoundRect(side, boxTop, side + tile, boxTop + tile, r, r, paint)
+                        } else {
+                            canvas.drawRect(side, boxTop, side + tile, boxTop + tile, paint)
+                        }
                     }
 
                     val dimmed = dimmedExceptKey != null && dimmedExceptKey != app.key
@@ -723,7 +739,12 @@ private class AppListCanvas(
                     paint.reset()
                     paint.style = Paint.Style.FILL
                     paint.color = metro.accent
-                    canvas.drawRect(side, boxTop, side + tile, boxTop + tile, paint)
+                    if (metro.rounded) {
+                        val r = fonts.dp(CORNER_DP * 0.75f)
+                        canvas.drawRoundRect(side, boxTop, side + tile, boxTop + tile, r, r, paint)
+                    } else {
+                        canvas.drawRect(side, boxTop, side + tile, boxTop + tile, paint)
+                    }
                     val gs = tile * 0.6f
                     canvas.drawGlyph(Glyph.SETTINGS, side + (tile - gs) / 2f, boxTop + (tile - gs) / 2f, gs, Color.WHITE, 0.075f, paint, path)
 
@@ -735,6 +756,35 @@ private class AppListCanvas(
                     val textX = side + tile + tile * 0.24f
                     val baseY = boxTop + tile / 2f - (fm.ascent + fm.descent) / 2f
                     canvas.drawText("start+theme", textX, baseY, textPaint)
+                }
+                is ListRow.Pay -> {
+                    val boxTop = sy + tile * 0.08f
+                    if (tilt.isIdentity && cRight > sqLeft && cLeft < sqRight) {
+                        if (boxTop > lastSqBottom) {
+                            canvas.drawRect(sqLeft.coerceAtLeast(cLeft), lastSqBottom.coerceAtLeast(cTop), sqRight.coerceAtMost(cRight), boxTop.coerceAtMost(cBot), bgPaint)
+                        }
+                        lastSqBottom = boxTop + tile
+                    }
+                    paint.reset()
+                    paint.style = Paint.Style.FILL
+                    paint.color = metro.accent
+                    if (metro.rounded) {
+                        val r = fonts.dp(CORNER_DP * 0.75f)
+                        canvas.drawRoundRect(side, boxTop, side + tile, boxTop + tile, r, r, paint)
+                    } else {
+                        canvas.drawRect(side, boxTop, side + tile, boxTop + tile, paint)
+                    }
+                    val gs = tile * 0.56f
+                    canvas.drawGlyph(Glyph.SEND, side + (tile - gs) / 2f, boxTop + (tile - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+                    textPaint.typeface = fonts.semilight
+                    textPaint.textSize = fonts.sp(21f)
+                    textPaint.letterSpacing = 0f
+                    textPaint.color = metro.fg
+                    val fm = textPaint.fontMetrics
+                    val textX = side + tile + tile * 0.24f
+                    val label = if (r.amount != null) "pay ₹${r.amount} to ${r.vpa}" else "pay ${r.vpa}"
+                    val clipped = TextUtils.ellipsize(label, textPaint, (width - side - textX).coerceAtLeast(0f), TextUtils.TruncateAt.END)
+                    canvas.drawText(clipped, 0, clipped.length, textX, boxTop + tile / 2f - (fm.ascent + fm.descent) / 2f, textPaint)
                 }
             }
 
@@ -827,6 +877,7 @@ private class AppListCanvas(
                         is ListRow.Header -> onTapHeader?.invoke()
                         is ListRow.App -> onTapApp?.invoke(r.app)
                         is ListRow.SettingsRow -> onTapSettings?.invoke()
+                        is ListRow.Pay -> onTapPay?.invoke(r.vpa, r.amount)
                     }
                 }
                 downRow = -1
@@ -877,14 +928,24 @@ private fun drawLetterTile(
     if (filled) {
         paint.style = Paint.Style.FILL
         paint.color = if (enabled) metro.accent else metro.chrome
-        canvas.drawRect(left, top, left + size, top + size, paint)
+        if (metro.rounded) {
+            val r = fonts.dp(CORNER_DP * 0.75f)
+            canvas.drawRoundRect(left, top, left + size, top + size, r, r, paint)
+        } else {
+            canvas.drawRect(left, top, left + size, top + size, paint)
+        }
     } else {
         val sw = fonts.dp(2f)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = sw
         paint.color = if (enabled) metro.accent else metro.disabled
         val half = sw / 2f
-        canvas.drawRect(left + half, top + half, left + size - half, top + size - half, paint)
+        if (metro.rounded) {
+            val r = fonts.dp(CORNER_DP * 0.75f) - half
+            canvas.drawRoundRect(left + half, top + half, left + size - half, top + size - half, r, r, paint)
+        } else {
+            canvas.drawRect(left + half, top + half, left + size - half, top + size - half, paint)
+        }
     }
 
     if (letter == AppGroups.OTHER) {

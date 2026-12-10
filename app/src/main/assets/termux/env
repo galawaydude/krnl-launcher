@@ -1,0 +1,7 @@
+export LUMO_PKG=com.krnl.launcher
+case ":$PATH:" in
+  *":$HOME/.lumo/bin:"*) ;;
+  *) export PATH="$HOME/.lumo/bin:$HOME/.local/bin:$PREFIX/bin:$PATH" ;;
+esac
+export BROWSER=termux-open-url
+export DISABLE_AUTOUPDATER=1

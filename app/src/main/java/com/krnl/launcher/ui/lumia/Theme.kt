@@ -1,7 +1,10 @@
 package com.krnl.launcher.ui.lumia
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.util.TypedValue
 import com.krnl.launcher.R
@@ -43,19 +46,33 @@ data class Metro(
     val subtle: Int,
     val chrome: Int,
     val disabled: Int,
-    val appColors: Boolean = true
+    val appColors: Boolean = true,
+    val rounded: Boolean = false
 ) {
     fun tileFor(icon: TileIcon?): Int =
         if (appColors && icon != null && icon.color != 0) icon.color else accent
 }
 
-fun metroFor(accentName: String, light: Boolean, appColors: Boolean = true): Metro {
+fun metroFor(accentName: String, light: Boolean, appColors: Boolean = true, rounded: Boolean = false): Metro {
     val a = accentFor(accentName)
     return if (light) {
-        Metro(a.color, a.name, true, Color.WHITE, Color.BLACK, 0xFF666666.toInt(), 0xFFDDDDDD.toInt(), 0xFFCCCCCC.toInt(), appColors)
+        Metro(a.color, a.name, true, Color.WHITE, Color.BLACK, 0xFF666666.toInt(), 0xFFDDDDDD.toInt(), 0xFFCCCCCC.toInt(), appColors, rounded)
     } else {
-        Metro(a.color, a.name, false, Color.BLACK, Color.WHITE, 0xFF999999.toInt(), 0xFF1F1F1F.toInt(), 0xFF333333.toInt(), appColors)
+        Metro(a.color, a.name, false, Color.BLACK, Color.WHITE, 0xFF999999.toInt(), 0xFF1F1F1F.toInt(), 0xFF333333.toInt(), appColors, rounded)
     }
+}
+
+private val cornerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+private val cornerPath = Path()
+
+fun Canvas.bakeCorners(w: Float, h: Float, radius: Float, bg: Int) {
+    if (radius <= 0f) return
+    cornerPath.rewind()
+    cornerPath.fillType = Path.FillType.EVEN_ODD
+    cornerPath.addRect(-1f, -1f, w + 1f, h + 1f, Path.Direction.CW)
+    cornerPath.addRoundRect(0f, 0f, w, h, radius, radius, Path.Direction.CW)
+    cornerPaint.color = bg
+    drawPath(cornerPath, cornerPaint)
 }
 
 class MetroFonts(context: Context) {

@@ -27,6 +27,10 @@ class SettingsOverlayView(
     private val onMoreTiles: (Boolean) -> Unit,
     private val onHaptics: (Boolean) -> Unit,
     private val onAppColors: (Boolean) -> Unit,
+    private val onAiMode: () -> Unit,
+    private val onRounded: (Boolean) -> Unit,
+    private val upiLabel: () -> String,
+    private val onUpiApp: () -> Unit,
     private val onDefaultHome: () -> Unit
 ) : FrameLayout(context) {
 
@@ -34,6 +38,9 @@ class SettingsOverlayView(
     private var bgSub: TextView? = null
     private var accentSub: TextView? = null
     private var appColorsState: TextView? = null
+    private var roundedState: TextView? = null
+    private var roundedSwitch: MetroSwitchView? = null
+    private var upiSub: TextView? = null
     private var appColorsSwitch: MetroSwitchView? = null
     private var moreTilesState: TextView? = null
     private var moreTilesSwitch: MetroSwitchView? = null
@@ -103,6 +110,11 @@ class SettingsOverlayView(
         }
         appColorsState = acLabel; appColorsSwitch = acSw
 
+        val (rdLabel, rdSw) = addToggle(col, "rounded corners", "soften the corners of every tile", prefs.rounded) {
+            onRounded(!prefs.rounded)
+        }
+        roundedState = rdLabel; roundedSwitch = rdSw
+
         val (mtLabel, mtSw) = addToggle(col, "show more tiles", "fit three medium tiles across Start", prefs.moreTiles) {
             onMoreTiles(!prefs.moreTiles)
         }
@@ -113,7 +125,15 @@ class SettingsOverlayView(
         }
         hapticsState = hpLabel; hapticsSwitch = hpSw
 
-        addItem(col, "default home", "make krnl your start screen", false) { onDefaultHome() }
+        if (com.krnl.launcher.domain.WidgetKind.PAY.available) {
+            upiSub = addItem(col, "payments app", upiLabel(), true) {
+                onUpiApp()
+                upiSub?.let { it.text = upiLabel() }
+            }
+        }
+
+        addItem(col, "ai mode", "claude and antigravity on your phone", true) { onAiMode() }
+        addItem(col, "default home", "make lumo your start screen", false) { onDefaultHome() }
 
         col.addView(TextView(context).apply {
             text = "Selawik font © Microsoft, SIL Open Font License 1.1"
@@ -130,8 +150,11 @@ class SettingsOverlayView(
         bgSub?.text = if (prefs.light) "light" else "dark"
         accentSub?.text = prefs.accent
         accentSub?.setTextColor(metro.accent)
+        upiSub?.let { it.text = upiLabel() }
         appColorsState?.text = if (prefs.appColors) "On" else "Off"
         appColorsSwitch?.setChecked(prefs.appColors, animate = true)
+        roundedState?.text = if (prefs.rounded) "On" else "Off"
+        roundedSwitch?.setChecked(prefs.rounded, animate = true)
         moreTilesState?.text = if (prefs.moreTiles) "On" else "Off"
         moreTilesSwitch?.setChecked(prefs.moreTiles, animate = true)
         hapticsState?.text = if (prefs.haptics) "On" else "Off"

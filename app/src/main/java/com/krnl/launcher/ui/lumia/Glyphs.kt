@@ -9,7 +9,7 @@ import android.view.View
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class Glyph { SEARCH, PIN, UNPIN, RESIZE, GLOBE, BACK, MORE, CHECK, START, PHONE, MESSAGE, CAMERA, SETTINGS, APP, LIST, ADD, NOTE, HOURGLASS, MUSIC, PLAY, PAUSE, PREV, NEXT, TORCH, ALARM }
+enum class Glyph { SEARCH, PIN, UNPIN, RESIZE, GLOBE, BACK, MORE, CHECK, START, PHONE, MESSAGE, CAMERA, SETTINGS, APP, LIST, ADD, NOTE, HOURGLASS, MUSIC, PLAY, PAUSE, PREV, NEXT, TORCH, ALARM, BELL, SCAN, NAV, SEND, WALLET }
 
 fun Canvas.drawGlyph(
     glyph: Glyph,
@@ -190,6 +190,30 @@ fun Canvas.drawGlyph(
         Glyph.APP -> {
             strokeStyle()
             drawRect(x(0.26f), y(0.26f), x(0.74f), y(0.74f), paint)
+        }
+        Glyph.BELL -> {
+            poly(true, 0.22f, 0.70f, 0.30f, 0.60f, 0.30f, 0.42f, 0.36f, 0.28f, 0.50f, 0.22f, 0.64f, 0.28f, 0.70f, 0.42f, 0.70f, 0.60f, 0.78f, 0.70f)
+            line(0.42f, 0.82f, 0.58f, 0.82f)
+            line(0.50f, 0.14f, 0.50f, 0.22f)
+        }
+        Glyph.SCAN -> {
+            poly(false, 0.16f, 0.36f, 0.16f, 0.16f, 0.36f, 0.16f)
+            poly(false, 0.64f, 0.16f, 0.84f, 0.16f, 0.84f, 0.36f)
+            poly(false, 0.84f, 0.64f, 0.84f, 0.84f, 0.64f, 0.84f)
+            poly(false, 0.36f, 0.84f, 0.16f, 0.84f, 0.16f, 0.64f)
+            line(0.30f, 0.50f, 0.70f, 0.50f)
+        }
+        Glyph.NAV -> {
+            paint.strokeJoin = Paint.Join.ROUND
+            poly(true, 0.50f, 0.14f, 0.80f, 0.84f, 0.50f, 0.68f, 0.20f, 0.84f)
+        }
+        Glyph.SEND -> {
+            line(0.22f, 0.78f, 0.76f, 0.24f)
+            poly(false, 0.40f, 0.24f, 0.76f, 0.24f, 0.76f, 0.60f)
+        }
+        Glyph.WALLET -> {
+            poly(true, 0.16f, 0.28f, 0.80f, 0.28f, 0.80f, 0.78f, 0.16f, 0.78f)
+            poly(false, 0.84f, 0.44f, 0.60f, 0.44f, 0.60f, 0.62f, 0.84f, 0.62f)
         }
     }
 }

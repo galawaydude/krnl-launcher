@@ -1,0 +1,7 @@
+#!/data/data/com.termux/files/usr/bin/bash
+p=$(cat "$HOME/.lumo/run/$1.pid" 2>/dev/null)
+[ -n "$p" ] || exit 0
+kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null
+sleep 2
+kill -KILL -- "-$p" 2>/dev/null
+exit 0

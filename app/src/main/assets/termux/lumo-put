@@ -1,0 +1,14 @@
+#!/data/data/com.termux/files/usr/bin/bash
+d="$HOME/.lumo/inbox"
+mkdir -p "$d"
+id="$1"
+if [ "$2" = shot ]; then
+  s="$HOME/.lumo/shots"
+  mkdir -p "$s"
+  find "$s" -name '*.jpg' -mmin +30 -delete 2>/dev/null
+  base64 -d > "$s/$id.jpg"
+  printf 'ok\nsaved %s\n' "$s/$id.jpg" > "$d/$id.part"
+else
+  cat > "$d/$id.part"
+fi
+mv "$d/$id.part" "$d/$id"

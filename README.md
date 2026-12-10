@@ -4,7 +4,7 @@
 
 <h1 align="center">Lumo</h1>
 
-<p align="center">A tiny, fast, 100% offline <b>Nokia Lumia</b> launcher for Android.</p>
+<p align="center">A tiny, fast, offline <b>Nokia Lumia</b> launcher for Android, with an optional AI mode that lets Claude Code use your phone for you.</p>
 
 <p align="center">
   <img src="screenshots/start.png" width="19%" alt="Start" />
@@ -14,12 +14,32 @@
   <img src="screenshots/settings.png" width="19%" alt="Settings" />
 </p>
 
+<p align="center">
+  <img src="screenshots/ai-chat.png" width="19%" alt="AI chat" />
+  <img src="screenshots/ai-action.png" width="19%" alt="Claude adding items to a Blinkit cart" />
+  <img src="screenshots/ai-confirm.png" width="19%" alt="Lumo asking before Claude sends a message" />
+  <img src="screenshots/ai-result.png" width="19%" alt="Claude's summary" />
+  <img src="screenshots/ai-tile.png" width="19%" alt="Assistant tile" />
+</p>
+
 ## Features
 - **Lumia Start screen:** small, medium and wide live tiles with drag-to-reorder, resize, unpin and 4- or 6-column layouts.
-- **Built-in live tiles:** analog clock, calendar, screen time, notes (swipe the tile to write), now playing (wave visualizer, prev / play-pause / next), alarm and torch.
+- **Built-in live tiles:** analog clock, calendar, screen time, notes (swipe the tile to write), reminders, now playing (wave visualizer, prev / play-pause / next), alarm, torch (with a brightness slider) and an assistant tile that shows the agent's last reply.
 - **App list and A–Z jump grid:** alphabetical app list with fuzzy search and quick letter jumps.
-- **start+theme:** dark and light modes, 20 Metro accent colours, optional brand-coloured app tiles and the Selawik font.
+- **start+theme:** dark and light modes, 20 Metro accent colours, optional brand-coloured app tiles, rounded or square corners and the Selawik font.
 - **Tiny and offline:** about 25 MB RAM in the foreground and 13 MB in the background, a ~220 KB release APK, pure Android Views and Canvas, and no `INTERNET` permission.
+
+## AI mode
+Optional: nothing runs until you set it up from **ai mode** in settings. Lumo itself still has no `INTERNET` permission: the agents run in [Termux](https://f-droid.org/packages/com.termux/), and the model runs in the cloud on your own account.
+
+- **Agents:** [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (signs in with your Claude subscription, no API key) and Antigravity, installed and signed in from Lumo's setup screen.
+- **Phone control:** an accessibility service lets the agent read the screen, open apps and links, tap, type, scroll and swipe. Ask for something like "making lasagna tonight, add what I need to my Blinkit cart and send me the recipe on WhatsApp" and it works through the apps itself.
+- **You see every step:** a glowing edge and a "claude · tapping ADD" label show what the agent is doing, and each step is logged in the chat. Runs keep going in the background, and you can stop one at any time.
+- **Asks before anything risky:** sending, paying, buying, posting, deleting and calling need your OK in a Lumo popup. Once you allow something, Lumo doesn't ask again for the same thing in that task.
+
+### Setup
+1. Install Termux from F-Droid (the Play Store build can't run commands for other apps).
+2. Turn on **ai mode** in Lumo's settings and follow the setup screen: connect Termux, install and sign in to an agent, and turn on phone control.
 
 ## Build
 ```bash

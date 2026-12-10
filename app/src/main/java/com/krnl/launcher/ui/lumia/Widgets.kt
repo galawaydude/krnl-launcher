@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.text.Layout
 import android.text.StaticLayout
@@ -19,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.krnl.launcher.data.repository.WidgetData
+import com.krnl.launcher.domain.ReminderLogic
 import com.krnl.launcher.domain.TileSize
 import com.krnl.launcher.domain.WidgetKind
 import com.krnl.launcher.domain.WriteNote
@@ -38,6 +41,10 @@ fun glyphFor(kind: WidgetKind): Glyph = when (kind) {
     WidgetKind.MUSIC -> Glyph.MUSIC
     WidgetKind.ALARM -> Glyph.ALARM
     WidgetKind.TORCH -> Glyph.TORCH
+    WidgetKind.REMINDERS -> Glyph.BELL
+    WidgetKind.PAY -> Glyph.SCAN
+    WidgetKind.NAV -> Glyph.NAV
+    WidgetKind.ASSISTANT -> Glyph.MESSAGE
 }
 
 fun compactDuration(ms: Long): String {
@@ -265,13 +272,324 @@ class TileTextDrawer(private val fonts: MetroFonts) {
             WidgetKind.NOTES -> drawNotesFace(canvas, size, medium, w, h, note, noteCount)
             WidgetKind.MUSIC -> drawMusicFace(canvas, size, medium, w, h, data, wavePhase)
             WidgetKind.ALARM -> drawAlarmFace(context, canvas, size, medium, w, h, data)
-            WidgetKind.TORCH -> {
-                val gs = if (size == TileSize.SMALL) w * 0.42f else medium * 0.34f
-                canvas.drawGlyph(Glyph.TORCH, (w - gs) / 2f, (h - gs) / 2f, gs, fg, 0.08f, paint, path)
+            WidgetKind.TORCH -> drawTorchFace(canvas, size, medium, w, h, data, fg)
+            WidgetKind.REMINDERS -> drawRemindersFace(context, canvas, size, medium, w, h, data)
+            WidgetKind.PAY -> drawPayFace(canvas, size, medium, w, h, data)
+            WidgetKind.NAV -> drawNavFace(canvas, size, medium, w, h, data)
+            WidgetKind.ASSISTANT -> drawAssistantFace(canvas, size, medium, w, h)
+        }
+        if (size != TileSize.SMALL && kind != WidgetKind.WELLBEING && kind != WidgetKind.PAY && kind != WidgetKind.NAV) {
+            drawTileCaption(canvas, kind.title, medium, w, h, fg)
+        }
+    }
+
+
+    private val arrowPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val whiteTint = PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+
+    private fun drawWrapped(canvas: Canvas, text: String, x: Float, y: Float, width: Float, maxLines: Int): Float {
+        if (text.isEmpty() || width <= 1f || maxLines <= 0) return 0f
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, textPaint, width.toInt())
+            .setMaxLines(maxLines)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .setIncludePad(false)
+            .build()
+        canvas.save()
+        canvas.translate(x, y)
+        layout.draw(canvas)
+        canvas.restore()
+        return layout.height.toFloat()
+    }
+
+    private fun drawAssistantFace(canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float) {
+        val hub = com.krnl.launcher.ai.AiHub.peek()
+        val st = hub?.state?.value
+        val agent = hub?.lastAgent.orEmpty()
+        val running = st != null && agent in st.running
+        val last = st?.chats?.get(agent)?.lastOrNull { it.role == 'a' || it.role == 't' }
+        if (size == TileSize.SMALL || (!running && last == null)) {
+            if (size == TileSize.SMALL) {
+                val gs = w * 0.42f
+                canvas.drawGlyph(Glyph.MESSAGE, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+            } else {
+                drawCenteredHint(canvas, Glyph.MESSAGE, if (st?.anyReady == true) "ask me anything" else "tap to set up", medium, w, h)
+            }
+            return
+        }
+        val pad = medium * 0.065f
+        textPaint.typeface = fonts.semibold
+        textPaint.textSize = spPx(medium * 0.075f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = WHITE_70
+        val fm = textPaint.fontMetrics
+        val head = if (running) "$agent · working" else agent
+        canvas.drawText(head, pad, pad - fm.ascent, textPaint)
+        textPaint.typeface = fonts.semilight
+        textPaint.textSize = spPx(medium * 0.095f)
+        textPaint.color = Color.WHITE
+        val body = if (running && last?.role != 'a') (last?.text ?: "thinking") else last?.text.orEmpty()
+        val y = pad + (fm.descent - fm.ascent) + medium * 0.03f
+        val capReserve = medium * 0.2f
+        val bfm = textPaint.fontMetrics
+        val lines = ((h - y - capReserve) / (bfm.descent - bfm.ascent)).toInt().coerceIn(1, 4)
+        drawWrapped(canvas, body.replace('\n', ' '), pad, y, w - pad * 2f, lines)
+    }
+
+    private fun drawCenteredHint(canvas: Canvas, glyph: Glyph, hint: String, medium: Float, w: Float, h: Float) {
+        val gs = medium * 0.3f
+        textPaint.typeface = fonts.regular
+        textPaint.textSize = spPx(medium * 0.08f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = WHITE_70
+        val fm = textPaint.fontMetrics
+        val gap = medium * 0.04f
+        val top = (h - (gs + gap + (fm.descent - fm.ascent))) / 2f - medium * 0.03f
+        canvas.drawGlyph(glyph, (w - gs) / 2f, top, gs, Color.WHITE, 0.08f, paint, path)
+        canvas.drawText(hint, (w - textPaint.measureText(hint)) / 2f, top + gs + gap - fm.ascent, textPaint)
+    }
+
+    private fun drawTorchFace(canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float, data: WidgetData, fg: Int) {
+        val scale = if (size == TileSize.SMALL) w else medium
+        val gs = if (size == TileSize.SMALL) w * 0.42f else medium * 0.34f
+        val bars = data.torchMax > 1 && data.torchOn
+        val gy = if (bars) (h - gs) / 2f - scale * 0.06f else (h - gs) / 2f
+        canvas.drawGlyph(Glyph.TORCH, (w - gs) / 2f, gy, gs, fg, 0.08f, paint, path)
+        if (!bars) return
+        val n = data.torchMax
+        val barW = scale * 0.07f
+        val gap = scale * 0.03f
+        val barH = scale * 0.035f
+        val total = n * barW + (n - 1) * gap
+        var x = (w - total) / 2f
+        val y = gy + gs + scale * 0.06f
+        paint.reset()
+        paint.style = Paint.Style.FILL
+        for (i in 1..n) {
+            paint.color = if (i <= data.torchLevel) fg else (fg and 0x00FFFFFF) or 0x4D000000
+            canvas.drawRect(x, y, x + barW, y + barH, paint)
+            x += barW + gap
+        }
+    }
+
+    private fun drawRemindersFace(context: Context, canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float, data: WidgetData) {
+        val nowMs = System.currentTimeMillis()
+        val upcoming = ReminderLogic.upcoming(data.reminders, nowMs)
+        val overdue = ReminderLogic.overdue(data.reminders, nowMs)
+        val shown = (overdue.take(1) + upcoming)
+        val next = shown.firstOrNull()
+        val h24 = DateFormat.is24HourFormat(context)
+        val zone = ZoneId.systemDefault()
+        val now = LocalDateTime.now()
+        if (next == null) {
+            if (size == TileSize.SMALL) {
+                val gs = w * 0.42f
+                canvas.drawGlyph(Glyph.BELL, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+            } else {
+                drawCenteredHint(canvas, Glyph.BELL, "tap to add", medium, w, h)
+            }
+            return
+        }
+        if (size == TileSize.SMALL) {
+            val at = LocalDateTime.ofInstant(Instant.ofEpochMilli(next.atMs), zone)
+            val time = if (h24) "%d:%02d".format(at.hour, at.minute) else "%d:%02d".format((at.hour + 11) % 12 + 1, at.minute)
+            val day = ReminderLogic.whenLabel(next.atMs, now, zone, h24).substringBefore(" ·").take(9)
+            textPaint.typeface = fonts.light
+            textPaint.textSize = spPx(w * 0.26f)
+            textPaint.letterSpacing = -1f / 56f
+            val tfm = textPaint.fontMetrics
+            val th = tfm.descent - tfm.ascent
+            val tw = textPaint.measureText(time)
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(w * 0.12f)
+            textPaint.letterSpacing = 0f
+            val dfm = textPaint.fontMetrics
+            val top = (h - (th + dfm.descent - dfm.ascent)) / 2f
+            textPaint.color = WHITE_70
+            canvas.drawText(day, (w - textPaint.measureText(day)) / 2f, top + th - dfm.ascent, textPaint)
+            textPaint.typeface = fonts.light
+            textPaint.textSize = spPx(w * 0.26f)
+            textPaint.letterSpacing = -1f / 56f
+            textPaint.color = Color.WHITE
+            canvas.drawText(time, (w - tw) / 2f, top - tfm.ascent, textPaint)
+            textPaint.letterSpacing = 0f
+            return
+        }
+        val pad = medium * 0.065f
+        val innerW = w - pad * 2f
+        val total = data.reminders.size
+        if (size == TileSize.WIDE) {
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(medium * 0.085f)
+            textPaint.letterSpacing = 0f
+            val fm = textPaint.fontMetrics
+            val lineH = (fm.descent - fm.ascent) * 1.25f
+            var baseY = pad - fm.ascent
+            for (r in shown.take(3)) {
+                val label = ReminderLogic.whenLabel(r.atMs, now, zone, h24).replace("today · ", "")
+                textPaint.typeface = fonts.regular
+                textPaint.color = if (r.atMs < nowMs) WHITE_70 else Color.WHITE
+                val lw = textPaint.measureText(label)
+                canvas.drawText(label, w - pad - lw, baseY, textPaint)
+                textPaint.typeface = fonts.semilight
+                textPaint.color = Color.WHITE
+                drawEllipsized(canvas, r.text, pad, baseY, innerW - lw - medium * 0.06f)
+                baseY += lineH
+            }
+            return
+        }
+        textPaint.typeface = fonts.regular
+        textPaint.textSize = spPx(medium * 0.085f)
+        textPaint.letterSpacing = 0f
+        textPaint.color = WHITE_70
+        val lfm = textPaint.fontMetrics
+        var countW = 0f
+        if (total > 1) {
+            val cs = total.toString()
+            countW = textPaint.measureText(cs) + medium * 0.05f
+            canvas.drawText(cs, w - pad - textPaint.measureText(cs), pad - lfm.ascent, textPaint)
+        }
+        val label = if (next.atMs < nowMs) "missed · " + ReminderLogic.whenLabel(next.atMs, now, zone, h24).substringAfter("· ") else ReminderLogic.whenLabel(next.atMs, now, zone, h24)
+        drawEllipsized(canvas, label, pad, pad - lfm.ascent, innerW - countW)
+        textPaint.typeface = fonts.semilight
+        textPaint.textSize = spPx(medium * 0.12f)
+        textPaint.color = Color.WHITE
+        val top = pad + (lfm.descent - lfm.ascent) + medium * 0.03f
+        val lineH = textPaint.fontMetrics.let { it.descent - it.ascent }
+        val maxLines = ((h - medium * 0.22f - top) / lineH).toInt().coerceIn(1, 4)
+        drawWrapped(canvas, next.text, pad, top, innerW, maxLines)
+    }
+
+    private fun drawPayFace(canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float, data: WidgetData) {
+        val pad = medium * 0.065f
+        if (size == TileSize.SMALL) {
+            val gs = w * 0.42f
+            canvas.drawGlyph(Glyph.SCAN, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+            return
+        }
+        val leftW = if (size == TileSize.WIDE) medium else w
+        if (data.payApp.isBlank()) {
+            drawCenteredHint(canvas, Glyph.SCAN, "no upi app", medium, leftW, h)
+        } else {
+            val gs = medium * 0.36f
+            canvas.drawGlyph(Glyph.SCAN, (leftW - gs) / 2f, (h - gs) / 2f - medium * 0.04f, gs, Color.WHITE, 0.075f, paint, path)
+        }
+        drawTileCaption(canvas, "scan & pay", medium, leftW, h, Color.WHITE)
+        if (size == TileSize.WIDE) {
+            paint.reset()
+            paint.style = Paint.Style.FILL
+            paint.color = 0x33FFFFFF
+            canvas.drawRect(medium, pad * 1.5f, medium + fonts.dp(1f), h - pad * 1.5f, paint)
+            val rowH = h / 2f
+            val gs = medium * 0.15f
+            textPaint.typeface = fonts.semilight
+            textPaint.textSize = spPx(medium * 0.1f)
+            textPaint.letterSpacing = 0f
+            textPaint.color = Color.WHITE
+            val fm = textPaint.fontMetrics
+            val rows = listOf(Glyph.SEND to "send money", Glyph.WALLET to "check balance")
+            rows.forEachIndexed { i, (g, label) ->
+                val cy = rowH * i + rowH / 2f
+                val gx = medium + pad * 1.6f
+                canvas.drawGlyph(g, gx, cy - gs / 2f, gs, Color.WHITE, 0.09f, paint, path)
+                textPaint.typeface = fonts.semilight
+                textPaint.color = Color.WHITE
+                drawEllipsized(canvas, label, gx + gs + pad, cy - (fm.ascent + fm.descent) / 2f, w - gx - gs - pad * 2f)
+            }
+            if (data.payLabel.isNotBlank()) {
+                textPaint.typeface = fonts.regular
+                textPaint.textSize = spPx(medium * 0.075f)
+                textPaint.color = WHITE_70
+                val lfm = textPaint.fontMetrics
+                val label = data.payLabel.lowercase(Locale.getDefault())
+                val lw = textPaint.measureText(label).coerceAtMost(medium * 0.5f)
+                drawEllipsized(canvas, label, medium - pad - lw, pad - lfm.ascent, lw)
             }
         }
-        if (size != TileSize.SMALL && kind != WidgetKind.WELLBEING) {
-            drawTileCaption(canvas, kind.title, medium, w, h, fg)
+    }
+
+    private fun drawArrow(canvas: Canvas, bmp: android.graphics.Bitmap, left: Float, top: Float, sz: Float) {
+        val shape = runCatching { Color.alpha(bmp.getPixel(0, 0)) < 40 }.getOrDefault(true)
+        arrowPaint.colorFilter = if (shape) whiteTint else null
+        rect.set(left, top, left + sz, top + sz)
+        canvas.drawBitmap(bmp, null, rect, arrowPaint)
+        arrowPaint.colorFilter = null
+    }
+
+    private fun drawNavFace(canvas: Canvas, size: TileSize, medium: Float, w: Float, h: Float, data: WidgetData) {
+        val nav = data.nav
+        val pad = medium * 0.065f
+        if (!nav.active) {
+            if (size == TileSize.SMALL) {
+                val gs = w * 0.42f
+                canvas.drawGlyph(Glyph.NAV, (w - gs) / 2f, (h - gs) / 2f, gs, Color.WHITE, 0.08f, paint, path)
+            } else {
+                drawCenteredHint(canvas, Glyph.NAV, "start a trip in maps", medium, w, h)
+                drawTileCaption(canvas, "navigation", medium, w, h, Color.WHITE)
+            }
+            return
+        }
+        val arrow = nav.arrow
+        val headline = nav.title
+        val body = nav.text.ifBlank { if (headline.isBlank()) "navigating" else "" }
+        if (size == TileSize.SMALL) {
+            val asz = w * 0.44f
+            if (arrow != null) drawArrow(canvas, arrow, (w - asz) / 2f, h * 0.12f, asz) else canvas.drawGlyph(Glyph.NAV, (w - asz) / 2f, h * 0.12f, asz, Color.WHITE, 0.08f, paint, path)
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(w * 0.13f)
+            textPaint.letterSpacing = 0f
+            textPaint.color = Color.WHITE
+            val fm = textPaint.fontMetrics
+            val small = headline.ifBlank { body }
+            val clipped = TextUtils.ellipsize(small, textPaint, w - pad * 2f, TextUtils.TruncateAt.END)
+            canvas.drawText(clipped, 0, clipped.length, (w - textPaint.measureText(clipped, 0, clipped.length)) / 2f, h - pad - fm.descent, textPaint)
+            return
+        }
+        val wide = size == TileSize.WIDE
+        val asz = if (wide) medium * 0.56f else medium * 0.3f
+        val textLeft: Float
+        var y: Float
+        if (wide) {
+            val ax = pad * 1.5f
+            val ay = (h - asz) / 2f - medium * 0.04f
+            if (arrow != null) drawArrow(canvas, arrow, ax, ay, asz) else canvas.drawGlyph(Glyph.NAV, ax, ay, asz, Color.WHITE, 0.08f, paint, path)
+            textLeft = ax + asz + pad * 1.5f
+            y = pad
+        } else {
+            if (arrow != null) drawArrow(canvas, arrow, pad, pad, asz) else canvas.drawGlyph(Glyph.NAV, pad, pad, asz, Color.WHITE, 0.08f, paint, path)
+            textLeft = pad
+            y = pad + asz + medium * 0.03f
+        }
+        val textW = w - textLeft - pad
+        if (headline.isNotBlank()) {
+            textPaint.typeface = fonts.light
+            textPaint.textSize = spPx(medium * (if (wide) 0.2f else 0.16f))
+            textPaint.letterSpacing = -1f / 56f
+            textPaint.color = Color.WHITE
+            val hfm = textPaint.fontMetrics
+            if (wide) {
+                drawEllipsized(canvas, headline, textLeft, y - hfm.ascent, textW)
+                y += hfm.descent - hfm.ascent
+            } else {
+                drawEllipsized(canvas, headline, pad + asz + pad, pad + asz / 2f - (hfm.ascent + hfm.descent) / 2f, w - asz - pad * 3f)
+            }
+            textPaint.letterSpacing = 0f
+        }
+        textPaint.typeface = if (headline.isBlank()) fonts.semilight else fonts.regular
+        textPaint.textSize = spPx(medium * (if (headline.isBlank()) 0.12f else 0.09f))
+        textPaint.color = Color.WHITE
+        val bfm = textPaint.fontMetrics
+        val lineH = bfm.descent - bfm.ascent
+        textPaint.textSize = spPx(medium * 0.08f)
+        val sfm = textPaint.fontMetrics
+        val subReserve = if (nav.sub.isNotBlank()) (sfm.descent - sfm.ascent) + pad * 1.2f else pad
+        textPaint.textSize = spPx(medium * (if (headline.isBlank()) 0.12f else 0.09f))
+        val maxLines = ((h - subReserve - y) / lineH).toInt().coerceIn(1, 3)
+        if (body.isNotBlank()) drawWrapped(canvas, body, textLeft, y, textW, maxLines)
+        if (nav.sub.isNotBlank()) {
+            textPaint.typeface = fonts.regular
+            textPaint.textSize = spPx(medium * 0.08f)
+            textPaint.color = WHITE_70
+            drawEllipsized(canvas, nav.sub, textLeft, h - pad - sfm.descent, textW)
         }
     }
 
@@ -683,7 +1001,7 @@ class WidgetPickerView(
             includeFontPadding = false
         })
 
-        for (kind in WidgetKind.entries) {
+        for (kind in WidgetKind.offered) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -693,7 +1011,10 @@ class WidgetPickerView(
                 setOnClickListener { onPick(kind) }
             }
             val sq = FrameLayout(context).apply {
-                setBackgroundColor(metro.accent)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(metro.accent)
+                    if (metro.rounded) cornerRadius = fonts.dp(CORNER_DP * 0.75f)
+                }
             }
             val iconSz = (tile * 0.46f).toInt()
             sq.addView(
@@ -731,7 +1052,7 @@ class WidgetPickerView(
 
     fun updatePinned(next: Set<String>) {
         pinned = next
-        for (kind in WidgetKind.entries) {
+        for (kind in WidgetKind.offered) {
             val on = kind.key in pinned
             subViews[kind]?.apply {
                 text = if (on) "on start · tap to remove" else kind.blurb

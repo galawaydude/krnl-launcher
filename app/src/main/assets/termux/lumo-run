@@ -1,0 +1,74 @@
+#!/data/data/com.termux/files/usr/bin/bash
+if [ -z "$LUMO_SID" ] && command -v setsid >/dev/null; then
+  export LUMO_SID=1
+  exec setsid -w "$0" "$@"
+fi
+. "$HOME/.lumo/env"
+shopt -s lastpipe
+agent="$1"
+CHAT="$2"
+resume="$3"
+TOKEN=$(cat "$HOME/.lumo/token")
+prompt=$(cat)
+run="$HOME/.lumo/run"
+mkdir -p "$run"
+echo $$ > "$run/$CHAT.pid"
+seq=0
+ev() {
+  seq=$((seq + 1))
+  am broadcast -n "$LUMO_PKG/.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_EVENT" \
+    --es t "$TOKEN" --es chat "$CHAT" --es k "$1" --es b "$2" --ei n "$seq" >/dev/null 2>&1
+}
+done_sent=0
+stopped=0
+cleanup() {
+  rm -f "$run/$CHAT.pid"
+  termux-wake-unlock >/dev/null 2>&1
+}
+trap cleanup EXIT
+trap 'stopped=1' TERM INT
+termux-wake-lock >/dev/null 2>&1
+cd "$HOME/lumo" || exit 1
+export LUMO_AGENT="$agent"
+err="$run/$CHAT.err"
+: > "$err"
+case "$agent" in
+  claude)
+    args=(-p --output-format stream-json --verbose --permission-mode bypassPermissions
+      --append-system-prompt "$(cat "$HOME/lumo/PHONE.md")")
+    [ -n "$resume" ] && args+=(--resume "$resume")
+    claude "${args[@]}" "$prompt" 2>"$err" | jq --unbuffered -r -f "$HOME/.lumo/claude.jq" 2>/dev/null ;;
+  antigravity)
+    args=(-p "$prompt" --output-format stream-json --dangerously-skip-permissions)
+    [ -n "$resume" ] && args+=(--conversation "$resume")
+    agy "${args[@]}" 2>"$err" | jq --unbuffered -r -f "$HOME/.lumo/agy.jq" 2>/dev/null ;;
+  *) echo "unknown agent $agent" > "$err" ;;
+esac | {
+  buf=""
+  while :; do
+    if IFS=$'\t' read -t 0.35 -r k b; then
+      b=$(printf '%b' "$b")
+      if [ "$k" = delta ]; then
+        buf+="$b"
+        continue
+      fi
+      [ -n "$buf" ] && { ev delta "$buf"; buf=""; }
+      [ "$k" = done ] && done_sent=1
+      ev "$k" "$b"
+    else
+      rc=$?
+      if [ "$rc" -gt 128 ]; then
+        [ -n "$buf" ] && { ev delta "$buf"; buf=""; }
+        continue
+      fi
+      [ -n "$buf" ] && ev delta "$buf"
+      break
+    fi
+  done
+}
+if [ "$stopped" = 1 ]; then
+  ev done stopped
+elif [ "$done_sent" = 0 ]; then
+  msg=$(grep -v '^\s*$' "$err" | tail -n 4)
+  ev done "error: ${msg:-the agent exited without answering}"
+fi

@@ -1,0 +1,43 @@
+#!/data/data/com.termux/files/usr/bin/bash
+. "$HOME/.lumo/env"
+agent="$1"
+CHAT="install-$agent"
+TOKEN=$(cat "$HOME/.lumo/token")
+ev() {
+  am broadcast -n "$LUMO_PKG/.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_EVENT" \
+    --es t "$TOKEN" --es chat "$CHAT" --es k "$1" --es b "$2" >/dev/null 2>&1
+}
+termux-wake-lock >/dev/null 2>&1
+trap 'termux-wake-unlock >/dev/null 2>&1' EXIT
+export DEBIAN_FRONTEND=noninteractive
+log="$HOME/.lumo/run/$CHAT.log"
+mkdir -p "$HOME/.lumo/run"
+case "$agent" in
+  claude) url="https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh" ;;
+  antigravity) url="https://antigravity.google/cli/install.sh" ;;
+  *) ev done "error: unknown agent $agent"; exit 1 ;;
+esac
+ev progress "downloading the installer"
+last=0
+{ curl -fsSL "$url" | bash; echo "__rc=$?"; } 2>&1 | tee "$log" | while IFS= read -r line; do
+  line=$(printf '%s' "$line" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr -d '\r' | cut -c1-120)
+  case "$line" in
+    __rc=*) continue ;;
+    "") continue ;;
+  esac
+  if [ $((SECONDS - last)) -ge 1 ]; then
+    last=$SECONDS
+    ev progress "$line"
+  fi
+done
+rc=$(grep -o '__rc=[0-9]*' "$log" | tail -n1 | cut -d= -f2)
+if [ "$rc" = 0 ] && [ "$agent" = claude ] && ! claude --version >/dev/null 2>&1; then
+  ev progress "downloading Claude Code from Anthropic"
+  claude-code-termux-update --force >>"$log" 2>&1 || rc=1
+  claude --version >/dev/null 2>&1 || rc=1
+fi
+if [ "$rc" = 0 ]; then
+  ev done ok
+else
+  ev done "error: $(grep -v '^__rc=' "$log" | grep -v '^\s*$' | tail -n 2 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tr '\n' ' ' | cut -c1-200)"
+fi

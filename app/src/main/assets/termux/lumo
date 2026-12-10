@@ -1,0 +1,38 @@
+#!/data/data/com.termux/files/usr/bin/bash
+. "$HOME/.lumo/env"
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  help|-h|--help) cat "$HOME/.lumo/HELP"; exit 0 ;;
+esac
+token=$(cat "$HOME/.lumo/token" 2>/dev/null)
+[ -n "$token" ] || { echo "lumo: not linked to Lumo yet, open ai mode in Lumo settings" >&2; exit 2; }
+id="$$-$RANDOM-$EPOCHREALTIME"
+id="${id/./}"
+inbox="$HOME/.lumo/inbox"
+mkdir -p "$inbox"
+sep=$'\x1f'
+joined=""
+for a in "$@"; do joined+="$a$sep"; done
+limit=45
+case "$cmd" in
+  ask) limit=200 ;;
+  wait) limit=$(( ${2:-10} + 30 )) ;;
+esac
+am broadcast -n "$LUMO_PKG/.ai.AiBridgeReceiver" -a "$LUMO_PKG.AI_CMD" \
+  --es t "$token" --es id "$id" --es c "$cmd" --es a "$joined" --es who "${LUMO_AGENT:-an agent}" >/dev/null 2>&1 \
+  || { echo "lumo: could not reach Lumo" >&2; exit 3; }
+f="$inbox/$id"
+end=$(( SECONDS + limit ))
+exec 9<> <(:)
+while [ ! -f "$f" ]; do
+  if [ "$SECONDS" -ge "$end" ]; then
+    echo "lumo: Lumo did not answer. Phone control may be off (Lumo settings, ai mode)." >&2
+    exit 4
+  fi
+  read -rt 0.04 -u 9 || true
+done
+status=$(head -n1 "$f")
+tail -n +2 "$f"
+rm -f "$f"
+[ "$status" = ok ]

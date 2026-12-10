@@ -25,12 +25,18 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.krnl.launcher.ai.AiHub
+import com.krnl.launcher.ai.Termux
+import com.krnl.launcher.data.repository.ReminderRepository
 import com.krnl.launcher.data.repository.WidgetData
+import com.krnl.launcher.domain.Reminder
 import com.krnl.launcher.domain.WidgetKind
 import com.krnl.launcher.domain.WriteNote
 import com.krnl.launcher.ui.StartController
 import com.krnl.launcher.ui.StartUi
+import com.krnl.launcher.ui.lumia.AiSetupView
 import com.krnl.launcher.ui.lumia.AppListView
+import com.krnl.launcher.ui.lumia.ChatView
 import com.krnl.launcher.ui.lumia.ContextMenuView
 import com.krnl.launcher.ui.lumia.Glyph
 import com.krnl.launcher.ui.lumia.Metro
@@ -39,6 +45,7 @@ import com.krnl.launcher.ui.lumia.MetroFonts
 import com.krnl.launcher.ui.lumia.MetroPagerView
 import com.krnl.launcher.ui.lumia.MusicAction
 import com.krnl.launcher.ui.lumia.NotesOverlayView
+import com.krnl.launcher.ui.lumia.RemindersOverlayView
 import com.krnl.launcher.ui.lumia.SCRIM_40
 import com.krnl.launcher.ui.lumia.SettingsOverlayView
 import com.krnl.launcher.ui.lumia.StartView
@@ -64,7 +71,12 @@ class MainActivity : Activity() {
     private var moreOverlay: FrameLayout? = null
     private var widgetsOverlay: WidgetPickerView? = null
     private var notesOverlay: NotesOverlayView? = null
+    private var remindersOverlay: RemindersOverlayView? = null
+    private var remindersList: List<Reminder> = emptyList()
     private var settingsOverlay: SettingsOverlayView? = null
+    private var aiSetupOverlay: AiSetupView? = null
+    private var chatOverlay: ChatView? = null
+    private lateinit var hub: AiHub
     private var toastView: TextView? = null
 
     private var uiState: StartUi = StartUi()
@@ -80,6 +92,7 @@ class MainActivity : Activity() {
     private var moreFor: String? = null
     private var widgetsOpen: Boolean = false
     private var notesOpen: Boolean = false
+    private var remindersOpen: Boolean = false
     private var noteId: String? = null
     private var settingsOpen: Boolean = false
     private var pickingAccent: Boolean = false
@@ -122,6 +135,7 @@ class MainActivity : Activity() {
         krnl = application as KrnlApplication
         ctrl = krnl.controller
         fonts = MetroFonts(this)
+        hub = AiHub.get(this)
 
         window.setFormat(PixelFormat.OPAQUE)
         configureEdgeToEdge()
@@ -138,12 +152,22 @@ class MainActivity : Activity() {
                             noteId = null
                             openNotes()
                         }
+                        WidgetKind.REMINDERS -> openReminders(editor = false)
+                        WidgetKind.ASSISTANT -> if (hub.state.value.anyReady) openChat(hub.lastAgent) else openAiSetup()
                         null -> Unit
                         else -> ctrl.widgetTap(kind)
                     }
                 } else {
                     ctrl.launch(app)
                 }
+            }
+            onTorchLevel = { level ->
+                if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
+                ctrl.setTorchLevel(level)
+            }
+            onPayTap = { tap ->
+                if (uiState.prefs.haptics) Haptics.tick(this@MainActivity, true)
+                ctrl.payTap(tap)
             }
             onSwipeNotes = {
                 setEditKeyState(null)
@@ -183,6 +207,7 @@ class MainActivity : Activity() {
             onUninstall = { ctrl.uninstall(it) }
             onInfo = { ctrl.appInfo(it) }
             onOpenSettings = { openSettings() }
+            onPay = { vpa, amount -> ctrl.payTo(vpa, amount) }
         }
 
         pager.addView(startView)
@@ -259,6 +284,20 @@ class MainActivity : Activity() {
             syncWidgetsToStart()
         }
         unsubs += ctrl.observeMessages { showToast(it) }
+        unsubs += ctrl.reminders.observe { list ->
+            remindersList = list
+            remindersOverlay?.update(list, metro)
+        }
+        unsubs += hub.state.observe { st ->
+            aiSetupOverlay?.update(st, metro)
+            chatOverlay?.update(st, metro)
+            if (WidgetKind.ASSISTANT in lastWidgetKinds) startView.invalidate()
+        }
+        when (intent?.action) {
+            ReminderRepository.ACTION_OPEN -> mainHandler.post { openReminders(editor = false) }
+            AiHub.ACTION_CHAT -> mainHandler.post { openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent) }
+            AiHub.ACTION_SETUP -> mainHandler.post { openAiSetup() }
+        }
     }
 
     private fun configureEdgeToEdge() {
@@ -302,18 +341,23 @@ class MainActivity : Activity() {
             navBar.layoutParams = (navBar.layoutParams as FrameLayout.LayoutParams).apply { height = navPx + bottom }
             startView.setInsets(top, bottom + navPx)
             appListView.setInsets(top, bottom + navPx)
+            aiSetupOverlay?.setInsets(top, bottom)
+            chatOverlay?.setInsets(top, bottom)
         }
         if (imeBottomPx != ime) {
             imeBottomPx = ime
             notesOverlay?.setImeBottom(ime)
+            remindersOverlay?.setImeBottom(ime)
+            chatOverlay?.setImeBottom(ime)
         }
     }
 
     private fun onUiChanged(ui: StartUi) {
         uiState = ui
-        val nextMetro = metroFor(ui.prefs.accent, ui.prefs.light, ui.prefs.appColors)
+        val nextMetro = metroFor(ui.prefs.accent, ui.prefs.light, ui.prefs.appColors, ui.prefs.rounded)
         if (nextMetro != metro) {
             metro = nextMetro
+            hub.accentColor = metro.accent
             statusBarScrim.setBackgroundColor(metro.bg)
             navBar.setTheme(metro)
             startView.setTheme(metro)
@@ -332,6 +376,9 @@ class MainActivity : Activity() {
         widgetsOverlay?.updatePinned(ui.pinned)
         settingsOverlay?.update(ui.prefs, metro, pickingAccent)
         notesOverlay?.update(notesList, noteId, metro)
+        remindersOverlay?.update(remindersList, metro)
+        aiSetupOverlay?.update(hub.state.value, metro)
+        chatOverlay?.update(hub.state.value, metro)
 
         val kinds = ui.tiles.mapNotNullTo(HashSet()) { WidgetKind.of(it.first.key) }
         if (kinds != lastWidgetKinds) {
@@ -368,7 +415,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncPagerScrollEnabled() {
-        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && moreFor == null
+        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && chatOverlay == null && moreFor == null
     }
 
     private fun setEditKeyState(key: String?) {
@@ -383,6 +430,14 @@ class MainActivity : Activity() {
         syncPagerScrollEnabled()
         val app = ctrl.appFor(key)
         val items = buildList {
+            if (key == WidgetKind.PAY.key) {
+                for (action in ctrl.payActions()) {
+                    add(action.label to {
+                        setEditKeyState(null)
+                        ctrl.runPay(action)
+                    })
+                }
+            }
             if (app != null) {
                 add("open" to {
                     setEditKeyState(null)
@@ -510,6 +565,57 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openReminders(editor: Boolean) {
+        if (remindersOpen) return
+        remindersOpen = true
+        syncPagerScrollEnabled()
+        setEditKeyState(null)
+        val view = RemindersOverlayView(
+            this, fonts, metro, remindersList, topInsetPx, systemBottomPx, editor,
+            onAdd = { text, at ->
+                ctrl.addReminder(text, at)
+                askNotificationPermission()
+            },
+            onDone = ctrl::doneReminder,
+            onSnooze = ctrl::snoozeReminder,
+            onToast = { showToast(it) }
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+            setImeBottom(imeBottomPx)
+        }
+        remindersOverlay = view
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
+    }
+
+    private fun closeReminders(immediate: Boolean = false) {
+        remindersOpen = false
+        val view = remindersOverlay
+        remindersOverlay = null
+        syncPagerScrollEnabled()
+        if (view == null) return
+        view.animate().cancel()
+        if (immediate) {
+            root.removeView(view)
+        } else {
+            view.animate()
+                .alpha(0f)
+                .translationX(resources.displayMetrics.widthPixels / 8f)
+                .setDuration(160L)
+                .withEndAction { root.removeView(view) }
+                .start()
+        }
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
+        }
+    }
+
     private fun openSettings() {
         if (settingsOpen) return
         settingsOpen = true
@@ -526,6 +632,13 @@ class MainActivity : Activity() {
             onMoreTiles = ctrl::setMoreTiles,
             onHaptics = ctrl::setHaptics,
             onAppColors = ctrl::setAppColors,
+            onAiMode = {
+                closeSettings(immediate = true)
+                openAiSetup()
+            },
+            onRounded = ctrl::setRounded,
+            upiLabel = ctrl::upiLabel,
+            onUpiApp = ctrl::cycleUpiApp,
             onDefaultHome = ctrl::openHomeSettings
         ).apply {
             alpha = 0f
@@ -556,6 +669,107 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openAiSetup() {
+        if (aiSetupOverlay != null) {
+            hub.refresh()
+            return
+        }
+        setEditKeyState(null)
+        val view = AiSetupView(
+            this, fonts, metro, hub, topInsetPx, systemBottomPx,
+            onRequestPermission = {
+                if (checkSelfPermission(Termux.PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Termux.PERMISSION), REQ_TERMUX)
+                } else {
+                    hub.refresh()
+                }
+            },
+            onOpenChat = { agent ->
+                closeAiSetup(immediate = true)
+                openChat(agent)
+            },
+            onToast = { showToast(it) }
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+        }
+        aiSetupOverlay = view
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
+        hub.refresh()
+    }
+
+    private fun closeAiSetup(immediate: Boolean = false) {
+        val view = aiSetupOverlay ?: return
+        aiSetupOverlay = null
+        syncPagerScrollEnabled()
+        slideOut(view, immediate)
+    }
+
+    private fun openChat(agent: String) {
+        val existing = chatOverlay
+        if (existing != null) {
+            if (existing.currentAgent != agent) {
+                closeChat(immediate = true)
+            } else {
+                return
+            }
+        }
+        setEditKeyState(null)
+        hub.lastAgent = agent
+        val view = ChatView(
+            this, fonts, metro, hub, agent, topInsetPx, systemBottomPx,
+            onSetup = {
+                closeChat(immediate = true)
+                openAiSetup()
+            },
+            onAgent = { a ->
+                hub.lastAgent = a
+                if (resumed) hub.chatVisible = a
+                startView.invalidate()
+            }
+        ).apply {
+            alpha = 0f
+            translationX = resources.displayMetrics.widthPixels / 5f
+            setImeBottom(imeBottomPx)
+        }
+        chatOverlay = view
+        if (resumed) hub.chatVisible = agent
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
+        hub.status()
+    }
+
+    private fun closeChat(immediate: Boolean = false) {
+        val view = chatOverlay ?: return
+        chatOverlay = null
+        hub.chatVisible = null
+        view.hideKeyboard()
+        syncPagerScrollEnabled()
+        slideOut(view, immediate)
+    }
+
+    private fun slideOut(view: View, immediate: Boolean) {
+        view.animate().cancel()
+        if (immediate) {
+            root.removeView(view)
+        } else {
+            view.animate()
+                .alpha(0f)
+                .translationX(resources.displayMetrics.widthPixels / 8f)
+                .setDuration(160L)
+                .withEndAction { root.removeView(view) }
+                .start()
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_TERMUX) hub.refresh()
+    }
+
     private fun showToast(msg: String) {
         mainHandler.removeCallbacks(toastDismiss)
         toastView?.let { root.removeView(it) }
@@ -580,6 +794,9 @@ class MainActivity : Activity() {
         closeSettings(immediate = true)
         closeWidgets(immediate = true)
         closeNotes(immediate = true)
+        closeReminders(immediate = true)
+        closeAiSetup(immediate = true)
+        closeChat(immediate = true)
         setEditKeyState(null)
     }
 
@@ -592,6 +809,11 @@ class MainActivity : Activity() {
             }
             settingsOpen -> closeSettings()
             widgetsOpen -> closeWidgets()
+            chatOverlay != null -> closeChat()
+            aiSetupOverlay != null -> closeAiSetup()
+            remindersOverlay?.dismissMenu() == true -> Unit
+            remindersOverlay?.closeEditor() == true -> Unit
+            remindersOpen -> closeReminders()
             noteId != null -> closeNoteEditor()
             notesOpen -> closeNotes()
             editKey != null -> setEditKeyState(null)
@@ -608,6 +830,28 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == AiHub.ACTION_CHAT) {
+            closeAllOverlays()
+            if (pager.currentPage != 0) pager.setPage(0, animate = false)
+            openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent)
+            return
+        }
+        if (intent.action == AiHub.ACTION_SETUP) {
+            if (chatOverlay == null) {
+                closeAllOverlays()
+                if (pager.currentPage != 0) pager.setPage(0, animate = false)
+                openAiSetup()
+            } else {
+                hub.status()
+            }
+            return
+        }
+        if (intent.action == ReminderRepository.ACTION_OPEN) {
+            closeAllOverlays()
+            if (pager.currentPage != 0) pager.setPage(0, animate = false)
+            openReminders(editor = false)
+            return
+        }
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
             closeAllOverlays()
             appListView.reset()
@@ -624,10 +868,13 @@ class MainActivity : Activity() {
         mainHandler.post(widgetRefreshTick)
         mainHandler.removeCallbacks(prewarmAppList)
         mainHandler.postDelayed(prewarmAppList, 450L)
+        chatOverlay?.let { hub.chatVisible = it.currentAgent }
+        if (aiSetupOverlay != null) hub.refresh()
     }
 
     override fun onPause() {
         resumed = false
+        hub.chatVisible = null
         startView.setResumed(false)
         mainHandler.removeCallbacks(widgetRefreshTick)
         mainHandler.removeCallbacks(prewarmAppList)
@@ -661,6 +908,7 @@ class MainActivity : Activity() {
 
     private companion object {
         const val NAV_BAR_DP = 48f
+        const val REQ_TERMUX = 42
     }
 }
 

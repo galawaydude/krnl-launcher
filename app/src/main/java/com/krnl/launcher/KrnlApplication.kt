@@ -3,6 +3,8 @@ package com.krnl.launcher
 import android.app.Application
 import com.krnl.launcher.data.repository.AppRepository
 import com.krnl.launcher.data.repository.NotesRepository
+import com.krnl.launcher.data.repository.PayRepository
+import com.krnl.launcher.data.repository.ReminderRepository
 import com.krnl.launcher.data.repository.StartRepository
 import com.krnl.launcher.data.repository.TileIconCache
 import com.krnl.launcher.data.repository.UsageStatsRepository
@@ -37,6 +39,10 @@ class KrnlApplication : Application() {
     val usageStatsRepository by usageLazy
 
     val notesRepository by lazy { NotesRepository(this) }
+
+    val reminderRepository by lazy { ReminderRepository(this) }
+
+    val payRepository by lazy { PayRepository(this) }
 
     private val widgetLazy = lazy { WidgetRepository(this) }
     val widgetRepository by widgetLazy

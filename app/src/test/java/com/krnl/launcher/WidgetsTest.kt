@@ -16,7 +16,7 @@ class WidgetsTest {
 
     @Test
     fun widgetKeysRoundTrip() {
-        WidgetKind.entries.forEach { assertEquals(it, WidgetKind.of(it.key)) }
+        WidgetKind.offered.forEach { assertEquals(it, WidgetKind.of(it.key)) }
         assertNull(WidgetKind.of("w:unknown"))
         assertNull(WidgetKind.of("com.whatsapp/.Main"))
         assertTrue(WidgetKind.isWidget("w:notes"))

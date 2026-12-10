@@ -1,0 +1,22 @@
+#!/data/data/com.termux/files/usr/bin/bash
+. "$HOME/.lumo/env"
+echo "lumo=$(cat "$HOME/.lumo/version" 2>/dev/null)"
+echo "control_ready=$( { command -v jq >/dev/null && command -v setsid >/dev/null; } && echo 1 || echo 0)"
+if command -v claude >/dev/null 2>&1; then
+  echo "claude_installed=1"
+  echo "claude_version=$(timeout 20 claude --version 2>/dev/null | head -n1 | cut -d' ' -f1)"
+  if [ -s "$HOME/.claude/.credentials.json" ] || [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then echo "claude_auth=1"; else echo "claude_auth=0"; fi
+else
+  echo "claude_installed=0"
+fi
+if command -v agy >/dev/null 2>&1; then
+  echo "antigravity_installed=1"
+  echo "antigravity_version=$(timeout 20 agy --version 2>/dev/null | head -n1 | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1)"
+  auth=0
+  for f in "$HOME"/.gemini/antigravity-cli/*oauth* "$HOME"/.gemini/antigravity-cli/*cred* "$HOME"/.gemini/antigravity-cli/*token* "$HOME"/.gemini/oauth_creds.json; do
+    [ -s "$f" ] && auth=1
+  done
+  echo "antigravity_auth=$auth"
+else
+  echo "antigravity_installed=0"
+fi

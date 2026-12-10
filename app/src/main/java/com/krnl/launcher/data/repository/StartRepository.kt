@@ -14,7 +14,9 @@ data class StartPrefs(
     val light: Boolean = false,
     val moreTiles: Boolean = false,
     val haptics: Boolean = true,
-    val appColors: Boolean = true
+    val appColors: Boolean = true,
+    val upiApp: String = "",
+    val rounded: Boolean = false
 )
 
 class StartRepository(context: Context) {
@@ -29,7 +31,9 @@ class StartRepository(context: Context) {
         light = prefs.getBoolean(K_LIGHT, false),
         moreTiles = prefs.getBoolean(K_MORE, false),
         haptics = prefs.getBoolean(K_HAPTICS, true),
-        appColors = prefs.getBoolean(K_APPCOL, true)
+        appColors = prefs.getBoolean(K_APPCOL, true),
+        upiApp = prefs.getString(K_UPI, null) ?: "",
+        rounded = prefs.getBoolean(K_ROUND, false)
     )
 
     @Synchronized
@@ -69,6 +73,8 @@ class StartRepository(context: Context) {
     fun setMoreTiles(more: Boolean) = write { putBoolean(K_MORE, more) }
     fun setHaptics(on: Boolean) = write { putBoolean(K_HAPTICS, on) }
     fun setAppColors(on: Boolean) = write { putBoolean(K_APPCOL, on) }
+    fun setUpiApp(pkg: String) = write { putString(K_UPI, pkg) }
+    fun setRounded(on: Boolean) = write { putBoolean(K_ROUND, on) }
 
     fun lastWallpaperArgb(): Int = prefs.getInt(K_WALL, 0)
     fun setLastWallpaperArgb(argb: Int) = prefs.edit().putInt(K_WALL, argb).apply()
@@ -82,5 +88,7 @@ class StartRepository(context: Context) {
         const val K_HAPTICS = "haptics"
         const val K_WALL = "wall_argb"
         const val K_APPCOL = "app_colors"
+        const val K_UPI = "upi_app"
+        const val K_ROUND = "rounded"
     }
 }

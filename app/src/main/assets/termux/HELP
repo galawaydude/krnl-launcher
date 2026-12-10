@@ -1,0 +1,24 @@
+lumo: control the phone this agent is running on.
+
+Look
+  lumo screen                 what is on screen now: the app, then numbered items like [7] button "Send"
+  lumo shot                   save a screenshot (jpg) and print its path, for when the text view is not enough
+  lumo apps                   installed apps and their package names
+
+Act (each prints the new screen afterwards, numbers change after every command)
+  lumo open <app>             open an app by name, for example: lumo open whatsapp
+  lumo url <uri>              open a link or deep link: https://..., tel:..., geo:..., https://wa.me/<number>
+  lumo tap <n>                tap item n from the last screen
+  lumo tap <x> <y>            tap a point in screen pixels
+  lumo hold <n>               long-press item n
+  lumo type "<text>" [n]      put text into the focused field, or into item n
+  lumo enter                  press the keyboard's enter/search/send action on the focused field
+  lumo scroll down|up [n]     scroll the main list, or item n
+  lumo swipe x1 y1 x2 y2 [ms] swipe between two points
+  lumo back | home | recents | notifications
+  lumo wait "<text>" [secs]   wait until text appears on screen (default 10 s)
+
+Ask the user
+  lumo ask "<question>"       shows a yes/no box on the phone and prints yes or no
+
+Exit codes: 0 ok, 1 Lumo refused or the item was not found, 3-4 Lumo not reachable.
