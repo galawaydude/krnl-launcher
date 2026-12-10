@@ -366,7 +366,7 @@ class MainActivity : Activity() {
     private fun barLabel(): String = when (barMode()) {
         BAR_ON -> "always show"
         BAR_OFF -> "hidden"
-        else -> if (threeButtonNav) "automatic, hidden because your phone shows its own buttons" else "automatic, shown"
+        else -> if (threeButtonNav) "auto, hidden since your phone has its own buttons" else "auto, shown"
     }
 
     private fun cycleBarMode() {
