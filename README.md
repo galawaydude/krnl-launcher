@@ -4,7 +4,7 @@
 
 <h1 align="center">Lumo</h1>
 
-<p align="center">A tiny, fast, offline <b>Nokia Lumia</b> launcher for Android, with an optional AI mode that lets Claude Code use your phone for you.</p>
+<p align="center">A tiny, fast, offline <b>Nokia Lumia</b> launcher for Android, with an optional AI mode that lets AI agents use your phone for you.</p>
 
 <p align="center">
   <img src="screenshots/start.png" width="19%" alt="Start" />
@@ -16,9 +16,9 @@
 
 <p align="center">
   <img src="screenshots/ai-chat.png" width="19%" alt="AI chat" />
-  <img src="screenshots/ai-action.png" width="19%" alt="Claude adding items to a Blinkit cart" />
-  <img src="screenshots/ai-confirm.png" width="19%" alt="Lumo asking before Claude sends a message" />
-  <img src="screenshots/ai-result.png" width="19%" alt="Claude's summary" />
+  <img src="screenshots/ai-action.png" width="19%" alt="An agent adding items to a Blinkit cart" />
+  <img src="screenshots/ai-confirm.png" width="19%" alt="Lumo asking before the agent sends a message" />
+  <img src="screenshots/ai-result.png" width="19%" alt="The agent's summary" />
   <img src="screenshots/ai-tile.png" width="19%" alt="Assistant tile" />
 </p>
 
@@ -32,9 +32,9 @@
 ## AI mode
 Optional: nothing runs until you set it up from **ai mode** in settings. Lumo itself still has no `INTERNET` permission: the agents run in [Termux](https://f-droid.org/packages/com.termux/), and the model runs in the cloud on your own account.
 
-- **Agents:** [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (signs in with your Claude subscription, no API key) and Antigravity, installed and signed in from Lumo's setup screen.
+- **Agents:** any command-line agent that runs in Termux can use the phone through Lumo's `lumo` command. Lumo's setup screen installs agents and signs them in with your own account, no API key needed.
 - **Phone control:** an accessibility service lets the agent read the screen, open apps and links, tap, type, scroll and swipe. Ask for something like "making lasagna tonight, add what I need to my Blinkit cart and send me the recipe on WhatsApp" and it works through the apps itself.
-- **You see every step:** a glowing edge and a "claude · tapping ADD" label show what the agent is doing, and each step is logged in the chat. Runs keep going in the background, and you can stop one at any time.
+- **You see every step:** a glowing edge and a label like "tapping ADD" show what the agent is doing, and each step is logged in the chat. Runs keep going in the background, and you can stop one at any time.
 - **Asks before anything risky:** sending, paying, buying, posting, deleting and calling need your OK in a Lumo popup. Once you allow something, Lumo doesn't ask again for the same thing in that task.
 
 ### Setup
