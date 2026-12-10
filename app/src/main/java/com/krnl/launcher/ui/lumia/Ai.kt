@@ -103,7 +103,7 @@ class AiSetupView(
         val termuxDone = st.termux
         step(col, 1, "termux", when {
             termuxDone -> "installed" to State.DONE
-            else -> "get it from F-Droid, install it, open it once" to State.TODO
+            else -> "tap to download it, tap install (allow your browser if asked), then open termux once" to State.TODO
         }) { hub.openTermuxPage() }
 
         step(col, 2, "let lumo use termux", when {

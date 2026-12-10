@@ -24,6 +24,7 @@ object Termux {
     const val BASH = "$PREFIX/bin/bash"
     const val BIN = "$HOME/.lumo/bin"
     const val FDROID_PAGE = "https://f-droid.org/packages/com.termux/"
+    const val APK_URL = "https://f-droid.org/repo/com.termux_1002.apk"
 
     private const val SERVICE = "com.termux.app.RunCommandService"
     private const val ACTION = "com.termux.RUN_COMMAND"

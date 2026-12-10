@@ -178,7 +178,11 @@ class AiHub private constructor(private val app: Context) {
 
     fun openTermuxPage() {
         runCatching {
-            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Termux.FDROID_PAGE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Termux.APK_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            runCatching {
+                app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Termux.FDROID_PAGE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 
