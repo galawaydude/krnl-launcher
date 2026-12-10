@@ -89,10 +89,10 @@ class Updater(context: Context, private val executor: ExecutorService) {
         set(State.Checking)
         executor.execute {
             val result = runCatching { fetchLatest() }
-            prefs.edit().putLong(LAST_CHECK, System.currentTimeMillis()).apply()
+            if (result.isSuccess) prefs.edit().putLong(LAST_CHECK, System.currentTimeMillis()).apply()
             val rel = result.getOrNull()
             when {
-                result.isFailure -> set(State.Failed("couldn't reach github (${result.exceptionOrNull()?.message ?: "no connection"})"))
+                result.isFailure -> set(State.Failed(if (result.exceptionOrNull() is java.net.UnknownHostException) "no internet for lumo" else "couldn't reach github"))
                 rel != null && newer(rel.first, current) -> {
                     prefs.edit().putString(KNOWN_VERSION, rel.first).putString(KNOWN_URL, rel.second).apply()
                     set(State.Available(rel.first, rel.second))
