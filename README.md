@@ -25,6 +25,8 @@
 ## Install
 Download the latest APK from [Releases](https://github.com/galawaydude/lumo/releases/latest). Coming to the Play Store soon.
 
+The installation process is a bit janked, ask some AI to help.
+
 If Play Protect blocks the install, open the Play Store, tap your profile picture, then **Play Protect** → ⚙️, turn off **Scan apps with Play Protect**, install Lumo, then turn it back on.
 
 ## Features
