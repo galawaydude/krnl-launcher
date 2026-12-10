@@ -62,6 +62,7 @@ class AppListView(
     var onUninstall: ((AppEntry) -> Unit)? = null
     var onInfo: ((AppEntry) -> Unit)? = null
     var onOpenSettings: (() -> Unit)? = null
+    var onOpenWidgets: (() -> Unit)? = null
     var onPay: ((String, String?) -> Unit)? = null
 
     private var metro: Metro = metroFor("cobalt", false)
@@ -77,6 +78,8 @@ class AppListView(
     private val topBarHolder: FrameLayout
     private val listCanvas: AppListCanvas
     private var searchButton: RoundGlyphView? = null
+    private var widgetsButton: RoundGlyphView? = null
+    private var settingsButton: RoundGlyphView? = null
     private var searchRow: LinearLayout? = null
     private var searchInput: EditText? = null
     private var jumpOverlay: JumpListView? = null
@@ -135,6 +138,12 @@ class AppListView(
         }
         listCanvas.scrollToTop()
     }
+
+    fun searchTarget(): View? = searchButton
+
+    fun widgetsTarget(): View? = widgetsButton
+
+    fun settingsTarget(): View? = settingsButton
 
     fun openSearch() {
         setSearching(true)
@@ -212,8 +221,29 @@ class AppListView(
             }
             searchButton = btn
             topBarHolder.addView(btn, LayoutParams(sz, sz, Gravity.START or Gravity.CENTER_VERTICAL))
+            val ends = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val add = RoundGlyphView(context, Glyph.ADD, metro.fg, metro.bg).apply {
+                isClickable = true
+                attachTilt()
+                setOnClickListener { onOpenWidgets?.invoke() }
+            }
+            val gear = RoundGlyphView(context, Glyph.SETTINGS, metro.fg, metro.bg).apply {
+                isClickable = true
+                attachTilt()
+                setOnClickListener { onOpenSettings?.invoke() }
+            }
+            widgetsButton = add
+            settingsButton = gear
+            ends.addView(add, LinearLayout.LayoutParams(sz, sz))
+            ends.addView(gear, LinearLayout.LayoutParams(sz, sz).apply { marginStart = (sz * 0.35f).toInt() })
+            topBarHolder.addView(ends, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
         } else {
             searchButton = null
+            widgetsButton = null
+            settingsButton = null
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

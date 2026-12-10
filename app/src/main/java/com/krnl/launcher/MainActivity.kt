@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
@@ -39,6 +40,8 @@ import com.krnl.launcher.ui.StartUi
 import com.krnl.launcher.ui.lumia.AiSetupView
 import com.krnl.launcher.ui.lumia.AppListView
 import com.krnl.launcher.ui.lumia.ChatView
+import com.krnl.launcher.ui.lumia.CoachStep
+import com.krnl.launcher.ui.lumia.CoachView
 import com.krnl.launcher.ui.lumia.LumoPerms
 import com.krnl.launcher.ui.lumia.WelcomeView
 import com.krnl.launcher.ui.lumia.ContextMenuView
@@ -81,6 +84,7 @@ class MainActivity : Activity() {
     private var aiSetupOverlay: AiSetupView? = null
     private var chatOverlay: ChatView? = null
     private var welcomeOverlay: WelcomeView? = null
+    private var coachOverlay: CoachView? = null
     private lateinit var hub: AiHub
     private var toastView: TextView? = null
 
@@ -92,6 +96,8 @@ class MainActivity : Activity() {
     private var topInsetPx: Int = 0
     private var systemBottomPx: Int = 0
     private var imeBottomPx: Int = 0
+    private var threeButtonNav: Boolean = false
+    private var barShown: Boolean = true
 
     private var editKey: String? = null
     private var moreFor: String? = null
@@ -212,6 +218,10 @@ class MainActivity : Activity() {
             onUninstall = { ctrl.uninstall(it) }
             onInfo = { ctrl.appInfo(it) }
             onOpenSettings = { openSettings() }
+            onOpenWidgets = {
+                setEditKeyState(null)
+                openWidgets()
+            }
             onPay = { vpa, amount -> ctrl.payTo(vpa, amount) }
         }
 
@@ -254,18 +264,27 @@ class MainActivity : Activity() {
             val top: Int
             val bottom: Int
             val ime: Int
+            val tappable: Int
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 top = safe.top
                 bottom = safe.bottom
                 ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+                tappable = insets.getInsets(WindowInsets.Type.tappableElement()).bottom
             } else {
                 @Suppress("DEPRECATION")
                 top = insets.systemWindowInsetTop
                 @Suppress("DEPRECATION")
                 bottom = insets.systemWindowInsetBottom
                 ime = 0
+                tappable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    @Suppress("DEPRECATION")
+                    insets.tappableElementInsets.bottom
+                } else {
+                    bottom
+                }
             }
+            threeButtonNav = tappable > fonts.dpi(24f)
             applyInsets(top, bottom, ime)
             insets
         }
@@ -303,8 +322,11 @@ class MainActivity : Activity() {
             AiHub.ACTION_CHAT -> mainHandler.post { openChat(intent.getStringExtra(AiHub.EXTRA_AGENT) ?: hub.lastAgent) }
             AiHub.ACTION_SETUP -> mainHandler.post { openAiSetup() }
         }
-        if (!getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE).getBoolean(WELCOME_DONE, false)) {
+        val welcomePrefs = getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE)
+        if (!welcomePrefs.getBoolean(WELCOME_DONE, false)) {
             mainHandler.post { openWelcome() }
+        } else if (!welcomePrefs.getBoolean(COACH_DONE, false)) {
+            mainHandler.postDelayed({ openCoach() }, 600L)
         }
     }
 
@@ -339,19 +361,56 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun barMode(): String = getSharedPreferences(UI_PREFS, MODE_PRIVATE).getString(BAR_MODE, BAR_AUTO) ?: BAR_AUTO
+
+    private fun barLabel(): String = when (barMode()) {
+        BAR_ON -> "always show"
+        BAR_OFF -> "hidden"
+        else -> if (threeButtonNav) "automatic, hidden because your phone shows its own buttons" else "automatic, shown"
+    }
+
+    private fun cycleBarMode() {
+        val next = when (barMode()) {
+            BAR_AUTO -> BAR_ON
+            BAR_ON -> BAR_OFF
+            else -> BAR_AUTO
+        }
+        getSharedPreferences(UI_PREFS, MODE_PRIVATE).edit().putString(BAR_MODE, next).apply()
+        layoutBars(force = true)
+    }
+
+    private fun wantBar(): Boolean = when (barMode()) {
+        BAR_ON -> true
+        BAR_OFF -> false
+        else -> !threeButtonNav
+    }
+
+    private fun barPx(): Int = if (barShown) fonts.dpi(NAV_BAR_DP) else 0
+
+    private fun layoutBars(force: Boolean) {
+        val want = wantBar()
+        if (!force && want == barShown) return
+        barShown = want
+        val navPx = barPx()
+        navBar.visibility = if (barShown) View.VISIBLE else View.GONE
+        navBar.setBottomInset(systemBottomPx)
+        navBar.layoutParams = (navBar.layoutParams as FrameLayout.LayoutParams).apply { height = fonts.dpi(NAV_BAR_DP) + systemBottomPx }
+        startView.setInsets(topInsetPx, systemBottomPx + navPx)
+        appListView.setInsets(topInsetPx, systemBottomPx + navPx)
+    }
+
     private fun applyInsets(top: Int, bottom: Int, ime: Int) {
-        val navPx = fonts.dpi(NAV_BAR_DP)
         if (topInsetPx != top || systemBottomPx != bottom) {
             topInsetPx = top
             systemBottomPx = bottom
             statusBarScrim.layoutParams = (statusBarScrim.layoutParams as FrameLayout.LayoutParams).apply { height = top }
-            navBar.setBottomInset(bottom)
-            navBar.layoutParams = (navBar.layoutParams as FrameLayout.LayoutParams).apply { height = navPx + bottom }
-            startView.setInsets(top, bottom + navPx)
-            appListView.setInsets(top, bottom + navPx)
+            layoutBars(force = true)
             aiSetupOverlay?.setInsets(top, bottom)
             chatOverlay?.setInsets(top, bottom)
             welcomeOverlay?.setInsets(top, bottom)
+            coachOverlay?.setInsets(top, bottom)
+        } else {
+            layoutBars(force = false)
         }
         if (imeBottomPx != ime) {
             imeBottomPx = ime
@@ -372,6 +431,7 @@ class MainActivity : Activity() {
             startView.setTheme(metro)
             appListView.setTheme(metro)
             welcomeOverlay?.setTheme(metro)
+            coachOverlay?.setTheme(metro)
             applySystemBarAppearance(metro.light)
             if (lastBgApplied != metro.bg) {
                 lastBgApplied = metro.bg
@@ -425,7 +485,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncPagerScrollEnabled() {
-        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && chatOverlay == null && welcomeOverlay == null && moreFor == null
+        pager.userScrollEnabled = editKey == null && !settingsOpen && !widgetsOpen && !notesOpen && !remindersOpen && aiSetupOverlay == null && chatOverlay == null && welcomeOverlay == null && coachOverlay == null && moreFor == null
     }
 
     private fun setEditKeyState(key: String?) {
@@ -632,7 +692,7 @@ class MainActivity : Activity() {
         pickingAccent = false
         syncPagerScrollEnabled()
         val view = SettingsOverlayView(
-            this, fonts, metro, uiState.prefs, topInsetPx, systemBottomPx + fonts.dpi(NAV_BAR_DP),
+            this, fonts, metro, uiState.prefs, topInsetPx, systemBottomPx + barPx(),
             onPicking = {
                 pickingAccent = it
                 settingsOverlay?.update(uiState.prefs, metro, pickingAccent)
@@ -649,10 +709,16 @@ class MainActivity : Activity() {
             onRounded = ctrl::setRounded,
             upiLabel = ctrl::upiLabel,
             onUpiApp = ctrl::cycleUpiApp,
-            onDefaultHome = ctrl::openHomeSettings,
+            onDefaultHome = { askPerm(LumoPerms.HOME) },
+            barLabel = ::barLabel,
+            onBarMode = ::cycleBarMode,
             onTour = {
                 closeSettings(immediate = true)
                 openWelcome()
+            },
+            onGuide = {
+                closeSettings(immediate = true)
+                openCoach()
             }
         ).apply {
             alpha = 0f
@@ -801,8 +867,11 @@ class MainActivity : Activity() {
             this, fonts, metro, topInsetPx, systemBottomPx,
             onPerm = { askPerm(it) },
             onDone = {
-                getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE).edit().putBoolean(WELCOME_DONE, true).apply()
+                val prefs = getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE)
+                val firstCoach = !prefs.getBoolean(COACH_DONE, false)
+                prefs.edit().putBoolean(WELCOME_DONE, true).apply()
                 closeWelcome()
+                if (firstCoach) mainHandler.postDelayed({ openCoach() }, 360L)
             }
         ).apply {
             alpha = 0f
@@ -819,6 +888,93 @@ class MainActivity : Activity() {
         welcomeOverlay = null
         syncPagerScrollEnabled()
         slideOut(view, immediate = false)
+    }
+
+    private fun navRect(i: Int): RectF? {
+        if (!barShown || navBar.width == 0) return null
+        val loc = IntArray(2)
+        navBar.getLocationInWindow(loc)
+        val r = navBar.buttonRect(i)
+        r.offset(loc[0].toFloat(), loc[1].toFloat())
+        return r
+    }
+
+    private fun viewRect(v: View?): RectF? {
+        if (v == null || v.width == 0) return null
+        val loc = IntArray(2)
+        v.getLocationInWindow(loc)
+        return RectF(loc[0].toFloat(), loc[1].toFloat(), (loc[0] + v.width).toFloat(), (loc[1] + v.height).toFloat())
+    }
+
+    private fun coachSteps(): List<CoachStep> {
+        val steps = ArrayList<CoachStep>()
+        steps += CoachStep(
+            "this is start",
+            "your tiles live here. tap a tile to open it. hold a tile to move it, resize it or unpin it."
+        )
+        if (barShown) {
+            steps += CoachStep("add widgets", "notes, reminders, torch, clock, now playing and more.", target = { navRect(0) })
+            steps += CoachStep("all your apps", "every app from A to Z. you can also just swipe left.", target = { navRect(1) })
+            steps += CoachStep("search", "finds any app as you type.", target = { navRect(2) })
+        } else {
+            steps += CoachStep("all your apps", "swipe left on start to see every app from A to Z. your phone's home button always brings you back.")
+            steps += CoachStep("search", "finds any app as you type.", page = 1, target = { viewRect(appListView.searchTarget()) })
+            steps += CoachStep("add widgets", "notes, reminders, torch, clock, now playing and more.", page = 1, target = { viewRect(appListView.widgetsTarget()) })
+        }
+        steps += CoachStep(
+            "settings",
+            "dark or light, accent colour, rounded corners, ai mode and more. it's here in the app list, top right.",
+            page = 1,
+            target = { viewRect(appListView.settingsTarget()) }
+        )
+        steps += CoachStep(
+            "hold an app",
+            "in this list, hold any app to pin it to start, open its info or uninstall it.",
+            page = 1
+        )
+        if (!LumoPerms.isHome(this)) {
+            steps += CoachStep(
+                "make lumo your home",
+                "so the home button always brings you back to start. pick lumo, and tap change if your phone asks.",
+                okLabel = "set as home",
+                onOk = { askPerm(LumoPerms.HOME) }
+            )
+        } else {
+            steps += CoachStep("you're all set", "you can replay this anytime from settings, guided tour.", okLabel = "done")
+        }
+        return steps
+    }
+
+    private fun openCoach() {
+        if (coachOverlay != null) return
+        closeAllOverlays()
+        if (pager.currentPage != 0) pager.setPage(0, animate = false)
+        val view = CoachView(
+            this, fonts, metro, coachSteps(),
+            onPage = { page ->
+                if (pager.currentPage != page) {
+                    pager.setPage(page, animate = true)
+                    true
+                } else {
+                    false
+                }
+            },
+            onFinish = { closeCoach() }
+        ).apply { alpha = 0f }
+        view.setInsets(topInsetPx, systemBottomPx)
+        coachOverlay = view
+        syncPagerScrollEnabled()
+        root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        view.animate().alpha(1f).setDuration(220L).start()
+    }
+
+    private fun closeCoach() {
+        val view = coachOverlay ?: return
+        coachOverlay = null
+        getSharedPreferences(WELCOME_PREFS, MODE_PRIVATE).edit().putBoolean(COACH_DONE, true).apply()
+        syncPagerScrollEnabled()
+        if (pager.currentPage != 0) pager.setPage(0, animate = true)
+        view.animate().alpha(0f).setDuration(160L).withEndAction { root.removeView(view) }.start()
     }
 
     private fun askPerm(id: String) {
@@ -867,7 +1023,7 @@ class MainActivity : Activity() {
             setPadding(fonts.dpi(16f), fonts.dpi(10f), fonts.dpi(16f), fonts.dpi(10f))
         }
         val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = systemBottomPx + fonts.dpi(NAV_BAR_DP + 24f)
+            bottomMargin = systemBottomPx + barPx() + fonts.dpi(24f)
         }
         toastView = tv
         root.addView(tv, lp)
@@ -875,6 +1031,11 @@ class MainActivity : Activity() {
     }
 
     private fun closeAllOverlays() {
+        coachOverlay?.let {
+            coachOverlay = null
+            root.removeView(it)
+            syncPagerScrollEnabled()
+        }
         closeMoreMenu()
         closeSettings(immediate = true)
         closeWidgets(immediate = true)
@@ -887,6 +1048,7 @@ class MainActivity : Activity() {
 
     private fun handleBackNavigation() {
         when {
+            coachOverlay != null -> coachOverlay?.back()
             welcomeOverlay != null -> welcomeOverlay?.back()
             moreFor != null -> closeMoreMenu()
             pickingAccent -> {
@@ -1001,6 +1163,12 @@ class MainActivity : Activity() {
         const val WELCOME_PREFS = "lumo_welcome"
         const val WELCOME_DONE = "done"
         const val ASKED_NOTIFY = "asked_notify"
+        const val COACH_DONE = "coach_done"
+        const val UI_PREFS = "lumo_ui"
+        const val BAR_MODE = "bar_mode"
+        const val BAR_AUTO = "auto"
+        const val BAR_ON = "on"
+        const val BAR_OFF = "off"
     }
 }
 
@@ -1028,6 +1196,18 @@ private class NavBarView(
     }
 
     override fun isOpaque(): Boolean = true
+
+    fun buttonRect(i: Int): RectF {
+        val barH = (height - bottomInsetPx).toFloat()
+        val pad = fonts.dp(28f)
+        val hitW = fonts.dp(48f * 1.6f)
+        val cx = when (i) {
+            0 -> pad + hitW / 2f
+            1 -> width / 2f
+            else -> width - pad - hitW / 2f
+        }
+        return RectF(cx - hitW / 2f, 0f, cx + hitW / 2f, barH)
+    }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(metro.bg)

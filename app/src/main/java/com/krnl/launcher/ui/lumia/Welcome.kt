@@ -250,16 +250,17 @@ class WelcomeView(
         tip(col, "tap a tile", "opens the app or the widget")
         tip(col, "hold a tile", "then drag to move it, use the corners to unpin, resize, or see more")
         tip(col, "hold empty space", "opens settings: dark or light, accent colour, rounded corners and more")
-        tip(col, "+ on the bottom bar", "adds widgets like notes, reminders, torch, clock and now playing")
+        tip(col, "the + button", "adds widgets like notes, reminders, torch, clock and now playing")
         tip(col, "swipe the notes tile", "starts a new note straight away")
     }
 
     private fun appTips(col: LinearLayout, side: Int) {
         header(col, side, "apps")
         body(col, side, "Everything else lives in the app list, one swipe away.")
-        tip(col, "swipe left", "or tap the middle button to see all your apps, A to Z")
+        tip(col, "swipe left", "to see all your apps, A to Z")
         tip(col, "tap a letter", "jumps straight to apps starting with that letter")
-        tip(col, "search", "the button on the right finds any app as you type")
+        tip(col, "search", "the search button finds any app as you type")
+        tip(col, "settings", "the gear at the top of the app list opens settings")
         tip(col, "hold an app", "pin it to Start, open app info, or uninstall it")
     }
 

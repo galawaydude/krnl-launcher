@@ -32,7 +32,10 @@ class SettingsOverlayView(
     private val upiLabel: () -> String,
     private val onUpiApp: () -> Unit,
     private val onDefaultHome: () -> Unit,
-    private val onTour: () -> Unit
+    private val barLabel: () -> String,
+    private val onBarMode: () -> Unit,
+    private val onTour: () -> Unit,
+    private val onGuide: () -> Unit
 ) : FrameLayout(context) {
 
     private var picking = false
@@ -42,6 +45,7 @@ class SettingsOverlayView(
     private var roundedState: TextView? = null
     private var roundedSwitch: MetroSwitchView? = null
     private var upiSub: TextView? = null
+    private var barSub: TextView? = null
     private var appColorsSwitch: MetroSwitchView? = null
     private var moreTilesState: TextView? = null
     private var moreTilesSwitch: MetroSwitchView? = null
@@ -135,6 +139,11 @@ class SettingsOverlayView(
 
         addItem(col, "ai mode", "claude and antigravity on your phone", true) { onAiMode() }
         addItem(col, "default home", "make lumo your start screen", false) { onDefaultHome() }
+        barSub = addItem(col, "bottom bar", barLabel(), true) {
+            onBarMode()
+            barSub?.let { it.text = barLabel() }
+        }
+        addItem(col, "guided tour", "a quick walk through every button", false) { onGuide() }
         addItem(col, "tour and permissions", "how lumo works, and what it can use", false) { onTour() }
 
         col.addView(TextView(context).apply {
@@ -153,6 +162,7 @@ class SettingsOverlayView(
         accentSub?.text = prefs.accent
         accentSub?.setTextColor(metro.accent)
         upiSub?.let { it.text = upiLabel() }
+        barSub?.let { it.text = barLabel() }
         appColorsState?.text = if (prefs.appColors) "On" else "Off"
         appColorsSwitch?.setChecked(prefs.appColors, animate = true)
         roundedState?.text = if (prefs.rounded) "On" else "Off"
