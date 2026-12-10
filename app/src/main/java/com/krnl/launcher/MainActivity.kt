@@ -562,6 +562,7 @@ class MainActivity : Activity() {
         }
         widgetsOverlay = view
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
         view.animate().alpha(1f).translationY(0f).setDuration(320L).setInterpolator(MetroEase).start()
     }
 
@@ -604,6 +605,7 @@ class MainActivity : Activity() {
         }
         notesOverlay = view
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
         view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
     }
 
@@ -655,6 +657,7 @@ class MainActivity : Activity() {
         }
         remindersOverlay = view
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
         view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
     }
 
@@ -725,6 +728,7 @@ class MainActivity : Activity() {
         }
         settingsOverlay = view
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
         view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
     }
 
@@ -775,6 +779,7 @@ class MainActivity : Activity() {
         aiSetupOverlay = view
         syncPagerScrollEnabled()
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
         view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
         hub.refresh()
     }
@@ -817,6 +822,7 @@ class MainActivity : Activity() {
         if (resumed) hub.chatVisible = agent
         syncPagerScrollEnabled()
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
         view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
         hub.status()
     }
@@ -879,6 +885,7 @@ class MainActivity : Activity() {
         welcomeOverlay = view
         syncPagerScrollEnabled()
         root.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        statusBarScrim.bringToFront()
         view.animate().alpha(1f).translationX(0f).setDuration(320L).setInterpolator(MetroEase).start()
     }
 
