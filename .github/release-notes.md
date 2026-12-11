@@ -1,4 +1,9 @@
-A tiny, offline Windows Phone style launcher for Android.
+A tiny Windows Phone style launcher for Android.
+
+### New in this version
+- Moving tiles is smooth now, and other tiles slide out of the way while you drag.
+- Drag a tile to the top or bottom edge and Start scrolls, so tiles can go anywhere.
+- Vibration works on more phones, and the app list and bottom bar vibrate too.
 
 ### Install
 1. Download `lumo-*.apk` below and open it. Your phone may ask you to allow installs from your browser or file manager.
