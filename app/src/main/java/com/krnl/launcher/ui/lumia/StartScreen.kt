@@ -53,6 +53,8 @@ class StartGeometry(widthPx: Float, val columns: Int) {
 
 private class CachedTileBitmap(val bmp: Bitmap, val stamp: Long)
 
+private class TileVariant(val bmp: Bitmap, val base: Bitmap, val baseGen: Int, val sc: Float, val alphaInt: Int)
+
 private class TileVisual(val key: String, x: Float, y: Float) {
     val ax = FloatAnim(x)
     val ay = FloatAnim(y)
@@ -102,6 +104,7 @@ class StartView(
     var onMore: ((String) -> Unit)? = null
     var onMove: ((String, Int) -> Unit)? = null
     var onBackgroundLongPress: (() -> Unit)? = null
+    var onDragShift: (() -> Unit)? = null
 
     private var metro: Metro = metroFor("cobalt", false)
     private var tiles: List<Pair<StartTile, AppEntry?>> = emptyList()
@@ -159,7 +162,36 @@ class StartView(
 
     fun trimRenderCache() {
         mainHandler.removeCallbacks(musicWaveTick)
+        clearVariants()
         tileCache.evictAll()
+    }
+
+    private fun clearVariants() {
+        for (v in variants.values) if (!v.bmp.isRecycled) v.bmp.recycle()
+        variants.clear()
+    }
+
+    private fun variantFor(key: String, base: Bitmap, sc: Float, alphaInt: Int): Bitmap {
+        val gen = base.generationId
+        val v = variants[key]
+        if (v != null && v.base === base && v.baseGen == gen && v.sc == sc && v.alphaInt == alphaInt && !v.bmp.isRecycled) return v.bmp
+        val vw = (base.width * sc).roundToInt().coerceAtLeast(1)
+        val vh = (base.height * sc).roundToInt().coerceAtLeast(1)
+        val bmp = if (v != null && !v.bmp.isRecycled && v.bmp.width == vw && v.bmp.height == vh) {
+            v.bmp
+        } else {
+            if (v != null && !v.bmp.isRecycled) v.bmp.recycle()
+            Bitmap.createBitmap(vw, vh, Bitmap.Config.RGB_565)
+        }
+        variantCanvas.setBitmap(bmp)
+        variantCanvas.drawColor(metro.bg)
+        variantRect.set(0f, 0f, vw.toFloat(), vh.toFloat())
+        variantPaint.colorFilter = if (alphaInt < 252) fadeFilterFor(alphaInt) else null
+        variantCanvas.drawBitmap(base, null, variantRect, variantPaint)
+        variantPaint.colorFilter = null
+        variantCanvas.setBitmap(null)
+        variants[key] = TileVariant(bmp, base, base.generationId, sc, alphaInt)
+        return bmp
     }
 
     private val scroller = OverScroller(context)
@@ -177,6 +209,17 @@ class StartView(
     private var dragKey: String? = null
     private var dragOffsetX = 0f
     private var dragOffsetY = 0f
+    private var dragScroll0 = 0f
+    private var dragTarget = -1
+    private var dragCell = Long.MIN_VALUE
+    private var dragPreview: StartGrid? = null
+    private var dragEdgeSpeed = 0f
+    private var dragScrolling = false
+    private var lastDragTickMs = 0L
+    private val variants = HashMap<String, TileVariant>(32)
+    private val variantCanvas = Canvas()
+    private val variantPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val variantRect = RectF()
     private var scrolling = false
     private var swipingNotes = false
     private var notesSwipeDx = 0f
@@ -238,6 +281,10 @@ class StartView(
             dragKey = key
             dragOffsetX = 0f
             dragOffsetY = 0f
+            dragScroll0 = scrollOffset
+            dragTarget = tiles.indexOfFirst { it.first.key == key }
+            dragCell = Long.MIN_VALUE
+            dragPreview = null
             parent?.requestDisallowInterceptTouchEvent(true)
             invalidate()
         } else if (editKey == null) {
@@ -323,6 +370,8 @@ class StartView(
             }
         }
         visuals.keys.retainAll(nowKeys)
+        val stale = variants.keys.filter { it !in nowKeys }
+        for (k in stale) variants.remove(k)?.bmp?.let { if (!it.isRecycled) it.recycle() }
         syncLayoutPositions(animate = prevGrid.placed.isNotEmpty() && width > 0)
 
         mainHandler.removeCallbacks(clockTick)
@@ -349,6 +398,7 @@ class StartView(
             vis.scale.animateTo(ts, 220L, nowMs, MetroEase)
             vis.alpha.animateTo(ta, 220L, nowMs, null)
         }
+        if (!editing) clearVariants()
         invalidate()
     }
 
@@ -407,6 +457,8 @@ class StartView(
         mainHandler.removeCallbacks(clockTick)
         mainHandler.removeCallbacks(musicWaveTick)
         mainHandler.removeCallbacks(longPressRunnable)
+        removeCallbacks(dragScrollTick)
+        dragScrolling = false
         super.onDetachedFromWindow()
     }
 
@@ -626,7 +678,7 @@ class StartView(
         val w = geo.span(tile.size.w)
         val h = geo.span(tile.size.h)
         val rawX = vis.ax.value + if (dragging) dragOffsetX else 0f
-        val rawY = vis.ay.value + if (dragging) dragOffsetY else 0f
+        val rawY = vis.ay.value + if (dragging) dragOffsetY + scrollOffset - dragScroll0 else 0f
         if (!dragging && (rawY + h < viewTop || rawY > viewBottom || rawX + w < clipBoundsRect.left || rawX > clipBoundsRect.right)) return
 
         val sx = if (dragging || vis.ax.active) rawX else rawX.roundToInt().toFloat()
@@ -642,6 +694,19 @@ class StartView(
         val sc = vis.scale.value
         val useFilter = !vis.tilt.isIdentity
         val alphaInt = (totalAlpha * 255f).toInt()
+        val badges = selected && !dragging
+        val fast = turn == 0f && vis.tilt.isIdentity && !vis.scale.active && !vis.alpha.active && (sc != 1f || alphaInt < 252)
+
+        if (fast) {
+            val base = ensureCachedBitmap(tile, app, vis.face, vis.widgetKind, vis, w, h, wallNowMs)
+            val vb = variantFor(tile.key, base, sc, alphaInt)
+            val vx = (sx + w / 2f - vb.width / 2f).roundToInt().toFloat()
+            val vy = (sy + h / 2f - vb.height / 2f).roundToInt().toFloat()
+            fastBlitPaint.alpha = 255
+            fastBlitPaint.colorFilter = null
+            canvas.drawBitmap(vb, vx, vy, fastBlitPaint)
+            if (!badges) return
+        }
 
         canvas.save()
         if (turn > 0f) {
@@ -662,9 +727,9 @@ class StartView(
         }
 
         canvas.translate(sx, sy)
-        drawCachedTile(canvas, tile, app, vis.face, vis.widgetKind, vis, w, h, wallNowMs, useFilter, alphaInt)
+        if (!fast) drawCachedTile(canvas, tile, app, vis.face, vis.widgetKind, vis, w, h, wallNowMs, useFilter, alphaInt)
 
-        if (selected && !dragging) {
+        if (badges) {
             val badgeSize = fonts.dp(30f)
             val badgeOffset = fonts.dp(3f)
             drawer.paint.reset()
@@ -975,6 +1040,8 @@ class StartView(
                 if (dragKey != null) {
                     dragOffsetX = dx
                     dragOffsetY = dy
+                    updateDragEdge(ev.y)
+                    updateDragPreview()
                     invalidate()
                     return true
                 }
@@ -1067,9 +1134,13 @@ class StartView(
                 mainHandler.removeCallbacks(longPressRunnable)
                 downTileKey?.let { visuals[it]?.tilt?.release() }
                 if (dragKey != null) {
+                    stopDragScroll()
                     dragKey = null
                     dragOffsetX = 0f
                     dragOffsetY = 0f
+                    dragTarget = -1
+                    dragPreview = null
+                    settleTo(grid, null)
                 }
                 resetTouch()
                 invalidate()
@@ -1161,36 +1232,118 @@ class StartView(
         }
     }
 
+    private val dragScrollTick = object : Runnable {
+        override fun run() {
+            if (dragKey == null || dragEdgeSpeed == 0f) {
+                dragScrolling = false
+                return
+            }
+            val now = SystemClock.uptimeMillis()
+            val dt = (now - lastDragTickMs).coerceIn(1L, 48L)
+            lastDragTickMs = now
+            val before = scrollOffset
+            scrollOffset = (scrollOffset + dragEdgeSpeed * dt).coerceIn(0f, maxScrollY())
+            if (scrollOffset != before) {
+                updateDragPreview()
+                invalidate()
+            }
+            postOnAnimation(this)
+        }
+    }
+
+    private fun updateDragEdge(y: Float) {
+        val zone = fonts.dp(80f)
+        val topEdge = topInsetPx + zone
+        val bottomEdge = height - bottomInsetPx - zone
+        val maxSpeed = fonts.dp(1.4f)
+        dragEdgeSpeed = when {
+            y < topEdge -> -((topEdge - y) / zone).coerceIn(0.15f, 1f) * maxSpeed
+            y > bottomEdge -> ((y - bottomEdge) / zone).coerceIn(0.15f, 1f) * maxSpeed
+            else -> 0f
+        }
+        if (dragEdgeSpeed != 0f && !dragScrolling) {
+            dragScrolling = true
+            lastDragTickMs = SystemClock.uptimeMillis()
+            postOnAnimation(dragScrollTick)
+        }
+    }
+
+    private fun stopDragScroll() {
+        dragEdgeSpeed = 0f
+        dragScrolling = false
+        removeCallbacks(dragScrollTick)
+    }
+
+    private fun updateDragPreview() {
+        val key = dragKey ?: return
+        val from = tiles.indexOfFirst { it.first.key == key }
+        if (from < 0) return
+        val vis = visuals[key] ?: return
+        val unitPx = geo.unit + geo.gap
+        val left = vis.ax.value + dragOffsetX
+        val top = vis.ay.value + dragOffsetY + scrollOffset - dragScroll0
+        val wantCol = (left - geo.margin) / unitPx
+        val wantRow = (top - topInsetPx - geo.margin) / unitPx
+        val cell = ((wantCol * 2f).roundToInt().toLong() shl 32) xor ((wantRow * 2f).roundToInt().toLong() and 0xffffffffL)
+        if (cell == dragCell) return
+        dragCell = cell
+        val keys = tiles.map { it.first }
+        var best = from
+        var bestScore = Float.MAX_VALUE
+        var bestGrid: StartGrid? = null
+        for (i in keys.indices) {
+            val g = if (i == from) grid else StartLayout.place(StartLayout.move(keys, key, i), columns)
+            val p = g.placed.firstOrNull { it.tile.key == key } ?: continue
+            val dc = p.col - wantCol
+            val dr = p.row - wantRow
+            val score = dc * dc + dr * dr + abs(i - from) * 0.0001f
+            if (score < bestScore) {
+                bestScore = score
+                best = i
+                bestGrid = g
+            }
+        }
+        val g = bestGrid ?: return
+        if (best == dragTarget && dragPreview != null) return
+        val changed = dragTarget != best
+        dragTarget = best
+        dragPreview = g
+        settleTo(g, key)
+        if (changed) onDragShift?.invoke()
+    }
+
+    private fun settleTo(g: StartGrid, skipKey: String?) {
+        val nowMs = SystemClock.uptimeMillis()
+        for (p in g.placed) {
+            if (p.tile.key == skipKey) continue
+            val v = visuals[p.tile.key] ?: continue
+            v.ax.animateTo(geo.margin + geo.at(p.col), 280L, nowMs, MetroEase)
+            v.ay.animateTo(topInsetPx + geo.margin + geo.at(p.row), 280L, nowMs, MetroEase)
+        }
+        postInvalidateOnAnimation()
+    }
+
     private fun finishDrag(key: String) {
-        val idx = grid.placed.indexOfFirst { it.tile.key == key }
-        val dropX = dragOffsetX
-        val dropY = dragOffsetY
+        stopDragScroll()
+        updateDragPreview()
+        val from = tiles.indexOfFirst { it.first.key == key }
+        val target = dragTarget
+        val preview = dragPreview
+        val dropDx = dragOffsetX
+        val dropDy = dragOffsetY + scrollOffset - dragScroll0
         dragKey = null
         dragOffsetX = 0f
         dragOffsetY = 0f
-        if (idx !in grid.placed.indices) return
-        val placed = grid.placed[idx]
+        dragTarget = -1
+        dragPreview = null
         val vis = visuals[key] ?: return
-        val tx = geo.margin + geo.at(placed.col)
-        val ty = topInsetPx + geo.margin + geo.at(placed.row)
-        val tw = geo.span(placed.tile.size.w)
-        val th = geo.span(placed.tile.size.h)
-        val unitPx = geo.unit + geo.gap
-        val cx = tx + dropX + tw / 2f
-        val cy = ty + dropY + th / 4f
-        val col = ((cx - geo.margin) / unitPx).toInt().coerceIn(0, columns - 1)
-        val row = ((cy - (topInsetPx + geo.margin)) / unitPx).toInt().coerceAtLeast(0)
-        val target = StartLayout.indexAt(grid, col, row)
-
-        vis.ax.snap(vis.ax.value + dropX)
-        vis.ay.snap(vis.ay.value + dropY)
-        val dist = hypot(dropX.toDouble(), dropY.toDouble()).toFloat()
-        if (dist > unitPx * 0.4f && target != null && target != idx) {
+        vis.ax.snap(vis.ax.value + dropDx)
+        vis.ay.snap(vis.ay.value + dropDy)
+        if (from >= 0 && target >= 0 && target != from && preview != null) {
+            settleTo(preview, null)
             onMove?.invoke(key, target)
         } else {
-            val nowMs = SystemClock.uptimeMillis()
-            vis.ax.animateTo(tx, 300L, nowMs, MetroEase)
-            vis.ay.animateTo(ty, 300L, nowMs, MetroEase)
+            settleTo(grid, null)
         }
     }
 

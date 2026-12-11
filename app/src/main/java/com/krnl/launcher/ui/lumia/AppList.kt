@@ -63,6 +63,7 @@ class AppListView(
     var onInfo: ((AppEntry) -> Unit)? = null
     var onOpenSettings: (() -> Unit)? = null
     var onOpenWidgets: (() -> Unit)? = null
+    var onHold: (() -> Unit)? = null
     var onPay: ((String, String?) -> Unit)? = null
 
     private var metro: Metro = metroFor("cobalt", false)
@@ -99,7 +100,10 @@ class AppListView(
                     onLaunch?.invoke(app)
                 }
             }
-            onLongPressApp = { app -> openContextMenu(app) }
+            onLongPressApp = { app ->
+                onHold?.invoke()
+                openContextMenu(app)
+            }
             onTapSettings = { onOpenSettings?.invoke() }
             onTapPay = { vpa, amount -> onPay?.invoke(vpa, amount) }
         }

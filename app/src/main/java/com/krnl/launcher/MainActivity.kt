@@ -139,6 +139,10 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun buzz() {
+        if (uiState.prefs.haptics) Haptics.tick(this, true)
+    }
+
     private val prewarmAppList = Runnable {
         if (resumed) appListView.prewarmTopRows()
     }
@@ -207,11 +211,16 @@ class MainActivity : Activity() {
             onResize = { key -> ctrl.resize(key) }
             onMore = { key -> openMoreMenu(key) }
             onMove = { key, toIndex -> ctrl.move(key, toIndex) }
+            onDragShift = { buzz() }
             onBackgroundLongPress = { openSettings() }
         }
 
         appListView = AppListView(this, fonts, ctrl::peekIcon, ctrl::loadIconAsync).apply {
-            onLaunch = { ctrl.launch(it) }
+            onLaunch = {
+                buzz()
+                ctrl.launch(it)
+            }
+            onHold = { if (uiState.prefs.haptics) Haptics.heavy(this@MainActivity, true) }
             onPin = { app ->
                 ctrl.pin(app)
                 pager.setPage(0, animate = true)
@@ -241,10 +250,12 @@ class MainActivity : Activity() {
         navBar = NavBarView(
             this, fonts,
             onWidgets = {
+                buzz()
                 setEditKeyState(null)
                 openWidgets()
             },
             onStart = {
+                buzz()
                 when {
                     editKey != null -> setEditKeyState(null)
                     pager.currentPage == 0 -> pager.setPage(1, animate = true)
@@ -252,6 +263,7 @@ class MainActivity : Activity() {
                 }
             },
             onSearch = {
+                buzz()
                 setEditKeyState(null)
                 pager.setPage(1, animate = true)
                 appListView.openSearch()
